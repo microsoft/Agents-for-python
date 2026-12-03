@@ -1,3 +1,10 @@
+# Microsoft 365 Agents SDK for Python - Release Notes v1.11.0
+
+## Major Features & Enhancements
+
+- **Outbound Host Validator Configuration**: Added `OutboundHostValidator.from_config()` to bind validator settings from dictionaries or `Configuration`. (#655).
+- **Loopback HTTP Opt-In**: Added the default-off `allow_http_for_loopback` setting (`AllowHttpForLoopback` in configuration) to permit HTTP requests to allowlisted loopback hosts when `allow_private_network_addresses` is also enabled (#655).
+
 # Microsoft 365 Agents SDK for Python - Release Notes v1.10.0
 
 **Release Date:** 2026-11-19
