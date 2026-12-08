@@ -1,26 +1,98 @@
-# Microsoft 365 Agents SDK for Python - Release Notes v1.9.0 (Unreleased)
+# Microsoft 365 Agents SDK for Python - Release Notes v1.11.0
 
-**Release Date:** Unreleased
+## Major Features & Enhancements
+
+- **Outbound Host Validator Configuration**: Added `OutboundHostValidator.from_config()` to bind validator settings from dictionaries or `Configuration`. (#655).
+- **Loopback HTTP Opt-In**: Added the default-off `allow_http_for_loopback` setting (`AllowHttpForLoopback` in configuration) to permit HTTP requests to allowlisted loopback hosts when `allow_private_network_addresses` is also enabled (#655).
+
+# Microsoft 365 Agents SDK for Python - Release Notes v1.10.0
+
+**Release Date:** 2026-11-19
+**Previous Version:** 1.9.0 (Released 2026-10-19)
+
+## Breaking Changes
+
+- **Python Support**: Python 3.10 is no longer supported. Upgrade to Python 3.11 or later before updating the SDK (#640).
+
+## Configuration
+
+Added `microsoft_agents.activity.config.Configuration` for typed reads, nested sections, wildcard collection, and settings binding from ordinary dictionaries (#636, #649, #653).
+
+Previously, each component parsed its own settings from raw dictionaries or `AgentAuthConfiguration`, with inconsistent key matching and type conversion. `Configuration` gives every component one consistent way to read settings, closer to .NET's `IConfiguration`.
+
+```python
+from microsoft_agents.activity.config import Configuration, ignore_case, wildcard
+
+config = Configuration({
+    "services": {"graph": {"timeout": "30"}, "search": {"timeout": "10"}},
+    "enabled": "false",
+    "scopes": "User.Read, Mail.Read",
+})
+graph = config.get_section(["services", "graph"])  # Scoped settings and error paths.
+graph.get_int("timeout")  # 30; stored value stays "30".
+config.get_bool("enabled")  # False, unlike bool("false").
+config.get_bool(ignore_case("ENABLED"))  # False; matches "enabled" regardless of case.
+config.get_int("retries", default=3)  # 3 for a missing setting.
+config.get_scopes("scopes")  # ["User.Read", "Mail.Read"].
+config.collect(["services", wildcard(), "timeout"])  # ["30", "10"], in order.
+config.collect(ignore_case("SERVICES", wildcard(), "Timeout"))  # ["30", "10"]; mixed rules.
+```
+
+Direct key lookup is case-sensitive; use lists of segments for nested paths, `ignore_case()` for case-insensitive matching, and `wildcard()` (not the literal `"*"`) to collect dictionary entries. Invalid nonempty typed values raise even when a default is supplied.
+
+`ignore_case()` and `wildcard()` build an internal `_Path` whose segments carry their own matching rules, whereas string and list keys always match exactly; create paths through these helpers rather than constructing `_Path` directly.
+
+Use `load_configuration_from_env(os.environ)` to expand environment-style names and prepare application-root configuration. Reuse that object with `MsalConnectionManager(config=config)` and `Authorization(storage, connections, config=config)`, or bind individual settings through their `from_config()` methods.
+
+## Major Features & Enhancements
+
+- **Application Options Configuration**: Added `ApplicationOptions.from_config()` to bind scoped settings or the application-root `AgentApplication` section. Pass the resulting options to `AgentApplication(options=...)` to use nested settings; constructor keyword arguments continue to read only top-level options for backward compatibility (#656).
+- **Teams API Dependency**: Updated `microsoft-agents-hosting-msteams` to use `microsoft-teams-api` 2.2.0, including HTTPX2 transport, nullable meeting join URLs, and typed chat, reply-chain, and source channel data (#657).
+- **JWT Authorization Configuration**: Added `ConnectionSettingsBase`, `JwtConnectionSettings`, and `TokenValidationConfig` to bind inbound JWT policies from application configuration, including explicit audiences, tenant and anonymous-access overrides, and per-connection issuer settings. Retained legacy `AgentAuthConfiguration` support and added application-scoped validator caching without changing `Connections` or `ConnectionManager` (#638).
+- **Explicit JWT Audience Lists**: Scalar and delimited audience strings now bind as explicit allow-lists instead of falling back to all configured connection client IDs. Missing or empty audiences continue to use connection defaults (#638).
+- **Connection Configuration**: Added `Configuration`-based initialization to `ConnectionManager` and `MsalConnectionManager`, with typed audience/service-URL routing maps supporting lists and named mappings. Consolidated shared connection APIs under `authorization.connections` while retaining legacy package-level imports and constructor inputs (#642).
+- **Typed Authentication Provider Settings**: Added `MsalConnectionSettings` and migrated `SidecarConnectionSettings` to derive from `ConnectionSettingsBase`. MSAL and Entra sidecar providers now accept bound settings or `Configuration` and expose typed settings through `.config`, while retaining legacy `AgentAuthConfiguration` inputs and existing environment-variable names (#642).
+- **Typed User Authorization Configuration**: Added `AuthorizationConfig` and `AuthHandlerConfig` for application sign-in options and individual OAuth handlers. `Authorization` accepts configuration through `config=` and supports explicit handler lists or dictionaries (#644, #649).
+- **Shared Configuration API**: Added a dictionary-backed `Configuration` API with nested path and alias lookup, typed getters, wildcard collection, configurable settings binding, and mapping/default resolution with indexed-list normalization. Retained the existing `load_configuration_from_env()` return contract (#636, #649, #653).
+
+## Deprecation
+
+- **Legacy Configuration Entry Points**: Prefer explicit `config=` arguments over unpacked configuration keyword arguments in connection managers and `Authorization`. Prefer typed provider `.config` settings over legacy `.configuration` access, and `AuthHandlerConfig` over the deprecated `AuthHandler` constructor. Legacy entry points remain available with deprecation warnings (#642, #644, #649).
+
+## Bug Fixes
+
+- **Channel Service Client Cleanup**: Fixed unclosed connector and user-token clients when conversation creation fails or is cancelled, or when client initialization fails during proactive or incoming activity processing (#651).
+
+---
+
+# Microsoft 365 Agents SDK for Python - Release Notes v1.9.0
+
+**Release Date:** 2026-10-19
 **Previous Version:** 1.8.0 (Released 2026-10-01)
 
 ## Slack
 
-- **Slack-Aware Turn Context**: Added `SlackTurnContext`, `SlackActivity`, and `SlackRouteHandler` so Slack handlers receive a typed context with direct access to Slack channel data and the per-turn API client.
-- **Route Decorators**: Added typed `SlackAgentExtension.message()` and `.event()` decorators. Deprecated `on_message()` and `on_event()` while retaining them as backward-compatible aliases.
-- **Typed Model Lookups**: Added a `type_` parameter and typed overloads to `SlackModel.get()` for converting and validating nested values with Pydantic.
+- **Slack-Aware Turn Context**: Added `SlackTurnContext`, `SlackActivity`, and `SlackRouteHandler` so Slack handlers receive a typed context with direct access to Slack channel data and the per-turn API client (#624).
+- **Route Decorators**: Added typed `SlackAgentExtension.message()` and `.event()` decorators. Deprecated `on_message()` and `on_event()` while retaining them as backward-compatible aliases (#624, #627).
+- **Slack-Scoped Application Route Hooks**: Added `SlackAgentExtension.conversation_update()`, `.members_added()`, `.members_removed()`, and `.installation_update()`, which delegate to the matching `AgentApplication` hooks filtered to the Slack channel (#627).
+- **Typed Model Lookups**: Added a `type_` parameter and typed overloads to `SlackModel.get()` for converting and validating nested values with Pydantic (#624).
 
 ## Major Features & Enhancements
 
-- **Outbound Host Validation Hardening**: Enhanced `OutboundHostValidator` with HTTPS-only URL enforcement, DNS resolution validation for public and optionally private network addresses, and an SSRF-aware `aiohttp` connector that validates resolved IPv4 and IPv6 addresses before connecting.
+- **Outbound Host Validation Hardening**: Enhanced `OutboundHostValidator` with HTTPS-only URL enforcement, DNS resolution validation for public and optionally private network addresses, and an SSRF-aware `aiohttp` connector that validates resolved IPv4 and IPv6 addresses before connecting (#621).
+- **Channel-Aware Route Selectors**: Added reusable route selectors, optional `channel_id` filtering to `AgentApplication` route hooks, and Teams-channel scoping for direct `TeamsAgentExtension` routes (#626).
+- **New Application Route Hooks**: Added `AgentApplication.event()`, `.invoke()`, `.installation_update()`, `.members_added()`, `.members_removed()`, `.end_of_conversation()`, `.message_reaction_added()`, and `.message_reactions_removed()`; `message()`, `event()`, and `invoke()` accept a string, regex, or list selector, and match everything at `RouteRank.LAST` when the selector is omitted. Added Teams-scoped `TeamsAgentExtension.installation_update()` and `.end_of_conversation()`, plus the Slack-scoped hooks listed above (#627).
+- **Copilot Studio Endpoint Discovery**: Added automatic discovery, validation, and caching of conversation operation URLs for published agents without a `direct_connect_url`, while retaining legacy routing for prebuilt agents and explicit URL overrides (#630).
 
 ## Deprecation
 
-- **Attachment Downloader HTTP Configuration**: Replaced custom `client_factory` injection with `client_session_kwargs`; the deprecated `client_factory` parameter is ignored. This ensures attachment requests always use the validator-managed middleware and connector, preventing custom client sessions from bypassing hostname allowlists, redirect validation, or resolved-address checks while still allowing supported `aiohttp.ClientSession` options to be configured.
+- **Attachment Downloader HTTP Configuration**: Replaced custom `client_factory` injection with `client_session_kwargs`; the deprecated `client_factory` parameter is ignored. This ensures attachment requests always use the validator-managed middleware and connector, preventing custom client sessions from bypassing hostname allowlists, redirect validation, or resolved-address checks while still allowing supported `aiohttp.ClientSession` options to be configured (#621).
 
 ## Bug Fixes
 
-- **Connector User-Agent Headers**: Added the SDK `User-Agent` header to `MCSConnectorClient` and ensured `ConnectorClient`, `TeamsConnectorClient`, and `UserTokenClient` apply it to caller-provided `ClientSession` instances.
+- **Connector User-Agent Headers**: Added the SDK `User-Agent` header to `MCSConnectorClient` and ensured `ConnectorClient`, `TeamsConnectorClient`, and `UserTokenClient` apply it to caller-provided `ClientSession` instances (#618).
 - **Teams Meeting Event Models**: Fixed meeting start and end routes to use `MeetingStartEventValue` and `MeetingEndEventValue`, respectively, instead of `MeetingDetails`, ensuring handlers receive correctly typed event data (#619).
+- **Streaming Feedback and AI Labels**: Fixed Teams feedback-loop buttons by placing feedback metadata in the final message's `channelData`, and ensured the AI-generated label is emitted even when there are no citations (#592).
 
 ---
 

@@ -23,17 +23,19 @@ from typing import (
     TypeVar,
     cast,
     overload,
-    Optional,
 )
 
 from microsoft_agents.activity import (
     Activity,
     ActivityTypes,
+    ChannelId,
     ConversationUpdateTypes,
     MessageReactionTypes,
     MessageUpdateTypes,
     InvokeResponse,
 )
+
+from microsoft_agents.activity.config._metadata import _RootConfigMetadata
 
 from microsoft_agents.hosting.core.turn_context import TurnContext
 
@@ -50,14 +52,22 @@ from .typing_indicator import TypingIndicator
 from .telemetry import spans
 
 from ._type_defs import (
-    RouteHandler,
     HandoffHandler,
-    RouteSelector,
     _RouteDecorator,
+    RouteHandler,
+    RouteSelector,
+    TextSelector,
 )
 from ._routes import _RouteList, _Route, RouteRank, _agentic_selector
 from .proactive import Proactive
 from .adaptive_card import AdaptiveCard
+from ._selector import (
+    _SimpleRouteSelector,
+    _all_selector,
+    _channel_selector,
+    _event_selector,
+    _invoke_event_selector,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -103,11 +113,11 @@ class AgentApplication(Agent, Generic[StateT]):
         Creates a new AgentApplication instance.
 
         :param options: Configuration options for the application.
-        :type options: Optional[:class:`microsoft_agents.hosting.core.app.app_options.ApplicationOptions`]
+        :type options: :class:`microsoft_agents.hosting.core.app.app_options.ApplicationOptions` | None
         :param connection_manager: OAuth connection manager.
-        :type connection_manager: Optional[:class:`microsoft_agents.hosting.core.authorization.Connections`]
+        :type connection_manager: :class:`microsoft_agents.hosting.core.authorization.Connections` | None
         :param authorization: Authorization manager for handling authentication flows.
-        :type authorization: Optional[:class:`microsoft_agents.hosting.core.app.oauth.Authorization`]
+        :type authorization: :class:`microsoft_agents.hosting.core.app.oauth.Authorization` | None
         :param kwargs: Additional configuration parameters.
         :type kwargs: Any
         """
@@ -125,18 +135,26 @@ class AgentApplication(Agent, Generic[StateT]):
         ).strip()
         self._agent_name = sanitized_agent_name or type(self).__name__
 
-        configuration = kwargs
+        _RootConfigMetadata.set(kwargs, False)  # required for back-compat
 
         if not options:
-            # TODO: consolidate configuration story
-            # Take the options from the kwargs and create an ApplicationOptions instance
-            option_kwargs = dict(
-                filter(
-                    lambda x: x[0] in ApplicationOptions.__dataclass_fields__,
-                    kwargs.items(),
-                )
+            options = ApplicationOptions.from_config(kwargs)
+        else:
+            alt_options = ApplicationOptions.from_config(kwargs)
+            options = copy(options)
+            options.storage = options.storage or alt_options.storage
+            options.proactive = options.proactive or alt_options.proactive
+            options.turn_state_factory = (
+                options.turn_state_factory or alt_options.turn_state_factory
             )
-            options = ApplicationOptions(**option_kwargs)
+            options.file_downloaders = (
+                options.file_downloaders or alt_options.file_downloaders
+            )
+            options.adapter = options.adapter or alt_options.adapter
+            options.authorization_handlers = (
+                options.authorization_handlers or alt_options.authorization_handlers
+            )
+            options.typing = options.typing or alt_options.typing
 
         self._options = options
 
@@ -158,7 +176,7 @@ class AgentApplication(Agent, Generic[StateT]):
                 """)
         self._storage = self._options.storage
 
-        if options.long_running_messages and not options.bot_app_id:
+        if self._options.long_running_messages and not self._options.bot_app_id:
             logger.error(
                 "ApplicationOptions.long_running_messages requires an adapter and bot_app_id.",
                 stack_info=True,
@@ -168,14 +186,12 @@ class AgentApplication(Agent, Generic[StateT]):
                 no adapter or `bot_app_id` was configured.
                 """)
 
-        self._turn_state_factory = (
-            options.turn_state_factory
-            or kwargs.get("turn_state_factory", None)
-            or partial(TurnState.with_storage, self._storage)
+        self._turn_state_factory = self._options.turn_state_factory or partial(
+            TurnState.with_storage, self._storage
         )
 
-        if options.proactive:
-            proactive_opts = copy(options.proactive)
+        if self._options.proactive:
+            proactive_opts = copy(self._options.proactive)
             if not proactive_opts.storage:
                 proactive_opts.storage = self._storage
             self._proactive = Proactive(self, proactive_opts)
@@ -203,7 +219,7 @@ class AgentApplication(Agent, Generic[StateT]):
 
             auth_options = {
                 key: value
-                for key, value in configuration.items()
+                for key, value in kwargs.items()
                 if key
                 not in ["storage", "connection_manager", "handlers", "agent_name"]
             }
@@ -346,7 +362,7 @@ class AgentApplication(Agent, Generic[StateT]):
         is_invoke: bool = False,
         is_agentic: bool = False,
         rank: RouteRank = RouteRank.DEFAULT,
-        auth_handlers: Optional[list[str]] = None,
+        auth_handlers: list[str] | None = None,
     ) -> None:
         """Adds a new route to the application.
 
@@ -364,7 +380,7 @@ class AgentApplication(Agent, Generic[StateT]):
         :param rank: The rank of the route, defaults to RouteRank.DEFAULT
         :type rank: :class:`microsoft_agents.hosting.core.app._routes.route_rank.RouteRank`, Optional
         :param auth_handlers: A list of authentication handler IDs to use for this route, defaults to None
-        :type auth_handlers: Optional[list[str]], Optional
+        :type auth_handlers: list[str] | None, Optional
         :raises ApplicationError: If the selector or handler are not valid.
         """
         if not selector or not handler:
@@ -385,7 +401,8 @@ class AgentApplication(Agent, Generic[StateT]):
         self,
         activity_type: str | ActivityTypes | list[str | ActivityTypes],
         *,
-        auth_handlers: Optional[list[str]] = None,
+        channel_id: str | ChannelId | None = None,
+        auth_handlers: list[str] | None = None,
         **kwargs,
     ) -> _RouteDecorator[RouteHandler[StateT]]:
         """
@@ -402,29 +419,142 @@ class AgentApplication(Agent, Generic[StateT]):
         :param activity_type: Activity type or collection of types that should trigger the handler.
         :type activity_type: str | microsoft_agents.activity.ActivityTypes | list[str | microsoft_agents.activity.ActivityTypes]
         :param auth_handlers: Optional list of authorization handler IDs for the route.
-        :type auth_handlers: Optional[list[str]]
+        :type auth_handlers: list[str] | None
         :param kwargs: Additional route configuration passed to :meth:`microsoft_agents.hosting.core.AgentApplication.add_route`.
         """
 
-        def __selector(context: TurnContext):
-            if isinstance(activity_type, list):
-                return context.activity.type in activity_type
-            return activity_type == context.activity.type
+        selector = _SimpleRouteSelector(
+            activity_type=activity_type, channel_id=channel_id
+        )
 
         def __call(func: RouteHandler[StateT]) -> RouteHandler[StateT]:
             logger.debug(
-                f"Registering activity handler for route handler {func.__name__} with type: {activity_type} with auth handlers: {auth_handlers}"
+                "Registering activity handler for route handler %s with type: %s with auth handlers: %s",
+                func.__name__,
+                activity_type,
+                auth_handlers,
             )
-            self.add_route(__selector, func, auth_handlers=auth_handlers, **kwargs)
+            self.add_route(selector, func, auth_handlers=auth_handlers, **kwargs)
+            return func
+
+        return __call
+
+    def installation_update(
+        self,
+        *,
+        channel_id: str | ChannelId | None = None,
+        auth_handlers: list[str] | None = None,
+        **kwargs,
+    ) -> _RouteDecorator[RouteHandler[StateT]]:
+        """
+        Register a handler for installation update activities as either a decorator or a method.
+
+        :param channel_id: Optional channel ID to match the incoming installation update.
+        :type channel_id: str | ChannelId | None
+        :param auth_handlers: Optional list of authorization handler IDs for the route.
+        :type auth_handlers: list[str] | None
+        :param kwargs: Additional route configuration passed to :meth:`microsoft_agents.hosting.core.AgentApplication.add_route`.
+        """
+        return self.activity(
+            ActivityTypes.installation_update,
+            channel_id=channel_id,
+            auth_handlers=auth_handlers,
+            **kwargs,
+        )
+
+    def event(
+        self,
+        select: TextSelector | None = None,
+        *,
+        channel_id: str | ChannelId | None = None,
+        auth_handlers: list[str] | None = None,
+        **kwargs,
+    ) -> _RouteDecorator[RouteHandler[StateT]]:
+        """
+        Register a handler for event activities as either a decorator or a method.
+
+        :param select: Literal text, compiled regex, or list of either used to match the incoming event name. When ``None``, every event matches.
+        :type select: str | re.Pattern[str] | list[str | re.Pattern[str]] | None
+        :param channel_id: Optional channel ID to match the incoming event.
+        :type channel_id: str | ChannelId | None
+        :param auth_handlers: Optional list of authorization handler IDs for the route.
+        :type auth_handlers: list[str] | None
+        :param kwargs: Additional route configuration passed to :meth:`microsoft_agents.hosting.core.AgentApplication.add_route`.
+        """
+
+        if select is None and "rank" not in kwargs:
+            kwargs["rank"] = RouteRank.LAST
+
+        selector = _all_selector(
+            _event_selector(select),
+            _channel_selector(channel_id),
+        )
+
+        def __call(func: RouteHandler[StateT]) -> RouteHandler[StateT]:
+            logger.debug(
+                "Registering event handler for route handler %s with select: %s with auth handlers: %s",
+                func.__name__,
+                select,
+                auth_handlers,
+            )
+            self.add_route(selector, func, auth_handlers=auth_handlers, **kwargs)
+            return func
+
+        return __call
+
+    def invoke(
+        self,
+        select: TextSelector | None = None,
+        *,
+        channel_id: str | ChannelId | None = None,
+        auth_handlers: list[str] | None = None,
+        **kwargs,
+    ) -> _RouteDecorator[RouteHandler[StateT]]:
+        """
+        Register a handler for invoke activities as either a decorator or a method.
+
+        :param select: Literal text, compiled regex, or list of either used to match the incoming invoke event name. When ``None``, every invoke event matches.
+        :type select: str | re.Pattern[str] | list[str | re.Pattern[str]] | None
+        :param channel_id: Optional channel ID to match the incoming invoke event.
+        :type channel_id: str | ChannelId | None
+        :param auth_handlers: Optional list of authorization handler IDs for the route.
+        :type auth_handlers: list[str] | None
+        :param kwargs: Additional route configuration passed to :meth:`microsoft_agents.hosting.core.AgentApplication.add_route`.
+        """
+
+        if "is_invoke" in kwargs:
+            if kwargs["is_invoke"] is False:
+                raise ValueError("Cannot set is_invoke to False for an invoke handler.")
+            del kwargs["is_invoke"]
+
+        if select is None and "rank" not in kwargs:
+            kwargs["rank"] = RouteRank.LAST
+
+        selector = _all_selector(
+            _invoke_event_selector(select),
+            _channel_selector(channel_id),
+        )
+
+        def __call(func: RouteHandler[StateT]) -> RouteHandler[StateT]:
+            logger.debug(
+                "Registering invoke handler for route handler %s with select: %s with auth handlers: %s",
+                func.__name__,
+                select,
+                auth_handlers,
+            )
+            self.add_route(
+                selector, func, auth_handlers=auth_handlers, is_invoke=True, **kwargs
+            )
             return func
 
         return __call
 
     def message(
         self,
-        select: str | re.Pattern[str] | list[str | re.Pattern[str]],
+        select: TextSelector | None = None,
         *,
-        auth_handlers: Optional[list[str]] = None,
+        channel_id: str | ChannelId | None = None,
+        auth_handlers: list[str] | None = None,
         **kwargs,
     ) -> _RouteDecorator[RouteHandler[StateT]]:
         """
@@ -438,38 +568,31 @@ class AgentApplication(Agent, Generic[StateT]):
                     print("hello!")
                     return True
 
-        :param select: Literal text, compiled regex, or list of either used to match the incoming message.
-        :type select: str | re.Pattern[str] | list[str | re.Pattern[str]]
+        :param select: Literal text, compiled regex, or list of either used to match the incoming message. When ``None``, every message matches.
+        :type select: str | re.Pattern[str] | list[str | re.Pattern[str]] | None
+        :param channel_id: Optional channel ID to match the incoming message.
+        :type channel_id: str | ChannelId | None
         :param auth_handlers: Optional list of authorization handler IDs for the route.
-        :type auth_handlers: Optional[list[str]]
+        :type auth_handlers: list[str] | None
         :param kwargs: Additional route configuration passed to :meth:`microsoft_agents.hosting.core.AgentApplication.add_route`.
         """
+        if select is None and "rank" not in kwargs:
+            kwargs["rank"] = RouteRank.LAST
 
-        def __selector(context: TurnContext):
-            if context.activity.type != ActivityTypes.message:
-                return False
-
-            text = context.activity.text if context.activity.text else ""
-
-            if isinstance(select, list):
-                for item in select:
-                    if isinstance(item, re.Pattern):
-                        if re.fullmatch(item, text) is not None:
-                            return True
-                    elif text == item:
-                        return True
-                return False
-
-            if isinstance(select, re.Pattern):
-                return re.fullmatch(select, text) is not None
-
-            return text == select
+        selector = _SimpleRouteSelector(
+            channel_id=channel_id,
+            activity_type=ActivityTypes.message,
+            text_pattern=select,
+        )
 
         def __call(func: RouteHandler[StateT]) -> RouteHandler[StateT]:
             logger.debug(
-                f"Registering message handler for route handler {func.__name__} with select: {select} with auth handlers: {auth_handlers}"
+                "Registering message handler for route handler %s with select: %s with auth handlers: %s",
+                func.__name__,
+                select,
+                auth_handlers,
             )
-            self.add_route(__selector, func, auth_handlers=auth_handlers, **kwargs)
+            self.add_route(selector, func, auth_handlers=auth_handlers, **kwargs)
             return func
 
         return __call
@@ -478,7 +601,8 @@ class AgentApplication(Agent, Generic[StateT]):
         self,
         type: ConversationUpdateTypes | str,
         *,
-        auth_handlers: Optional[list[str]] = None,
+        channel_id: str | ChannelId | None = None,
+        auth_handlers: list[str] | None = None,
         **kwargs,
     ) -> _RouteDecorator[RouteHandler[StateT]]:
         """
@@ -494,15 +618,22 @@ class AgentApplication(Agent, Generic[StateT]):
 
         :param type: Conversation update category that must match the incoming activity.
         :type type: microsoft_agents.activity.ConversationUpdateTypes | str
+        :param channel_id: Optional channel ID to match the incoming message.
+        :type channel_id: str | ChannelId | None
         :param auth_handlers: Optional list of authorization handler IDs for the route.
-        :type auth_handlers: Optional[list[str]]
+        :type auth_handlers: list[str] | None
         :param kwargs: Additional route configuration passed to :meth:`microsoft_agents.hosting.core.AgentApplication.add_route`.
         """
 
         update_type = type.value if isinstance(type, ConversationUpdateTypes) else type
 
+        _simple_selector = _SimpleRouteSelector(
+            activity_type=ActivityTypes.conversation_update,
+            channel_id=channel_id,
+        )
+
         def __selector(context: TurnContext):
-            if context.activity.type != ActivityTypes.conversation_update:
+            if not _simple_selector(context):
                 return False
 
             if update_type == "membersAdded":
@@ -523,18 +654,91 @@ class AgentApplication(Agent, Generic[StateT]):
 
         def __call(func: RouteHandler[StateT]) -> RouteHandler[StateT]:
             logger.debug(
-                f"Registering conversation update handler for route handler {func.__name__} with type: {update_type} with auth handlers: {auth_handlers}"
+                "Registering conversation update handler for route handler %s with type: %s with auth handlers: %s",
+                func.__name__,
+                update_type,
+                auth_handlers,
             )
             self.add_route(__selector, func, auth_handlers=auth_handlers, **kwargs)
             return func
 
         return __call
 
+    def members_added(
+        self,
+        *,
+        channel_id: str | ChannelId | None = None,
+        auth_handlers: list[str] | None = None,
+        **kwargs,
+    ) -> _RouteDecorator[RouteHandler[StateT]]:
+        """
+        Register a handler for members added conversation update activities as either a decorator or a method.
+
+        :param channel_id: Optional channel ID to match the incoming message.
+        :type channel_id: str | ChannelId | None
+        :param auth_handlers: Optional list of authorization handler IDs for the route.
+        :type auth_handlers: list[str] | None
+        :param kwargs: Additional route configuration passed to :meth:`microsoft_agents.hosting.core.AgentApplication.add_route`.
+        """
+        return self.conversation_update(
+            type=ConversationUpdateTypes.MEMBERS_ADDED,
+            channel_id=channel_id,
+            auth_handlers=auth_handlers,
+            **kwargs,
+        )
+
+    def members_removed(
+        self,
+        *,
+        channel_id: str | ChannelId | None = None,
+        auth_handlers: list[str] | None = None,
+        **kwargs,
+    ) -> _RouteDecorator[RouteHandler[StateT]]:
+        """
+        Register a handler for members removed conversation update activities as either a decorator or a method.
+
+        :param channel_id: Optional channel ID to match the incoming message.
+        :type channel_id: str | ChannelId | None
+        :param auth_handlers: Optional list of authorization handler IDs for the route.
+        :type auth_handlers: list[str] | None
+        :param kwargs: Additional route configuration passed to :meth:`microsoft_agents.hosting.core.AgentApplication.add_route`.
+        """
+        return self.conversation_update(
+            type=ConversationUpdateTypes.MEMBERS_REMOVED,
+            channel_id=channel_id,
+            auth_handlers=auth_handlers,
+            **kwargs,
+        )
+
+    def end_of_conversation(
+        self,
+        *,
+        channel_id: str | ChannelId | None = None,
+        auth_handlers: list[str] | None = None,
+        **kwargs,
+    ) -> _RouteDecorator[RouteHandler[StateT]]:
+        """
+        Register a handler for end of conversation activities as either a decorator or a method.
+
+        :param channel_id: Optional channel ID to match the incoming message.
+        :type channel_id: str | ChannelId | None
+        :param auth_handlers: Optional list of authorization handler IDs for the route.
+        :type auth_handlers: list[str] | None
+        :param kwargs: Additional route configuration passed to :meth:`microsoft_agents.hosting.core.AgentApplication.add_route`.
+        """
+        return self.activity(
+            activity_type=ActivityTypes.end_of_conversation,
+            channel_id=channel_id,
+            auth_handlers=auth_handlers,
+            **kwargs,
+        )
+
     def message_reaction(
         self,
         type: MessageReactionTypes | str,
         *,
-        auth_handlers: Optional[list[str]] = None,
+        channel_id: str | ChannelId | None = None,
+        auth_handlers: list[str] | None = None,
         **kwargs,
     ) -> _RouteDecorator[RouteHandler[StateT]]:
         """
@@ -550,15 +754,22 @@ class AgentApplication(Agent, Generic[StateT]):
 
         :param type: Reaction category that must match the incoming activity.
         :type type: microsoft_agents.activity.MessageReactionTypes | str
+        :param channel_id: Optional channel ID to match the incoming message.
+        :type channel_id: str | ChannelId | None
         :param auth_handlers: Optional list of authorization handler IDs for the route.
-        :type auth_handlers: Optional[list[str]]
+        :type auth_handlers: list[str] | None
         :param kwargs: Additional route configuration passed to :meth:`microsoft_agents.hosting.core.AgentApplication.add_route`.
         """
 
         reaction_type = type.value if isinstance(type, MessageReactionTypes) else type
 
+        _simple_selector = _SimpleRouteSelector(
+            channel_id=channel_id,
+            activity_type=ActivityTypes.message_reaction,
+        )
+
         def __selector(context: TurnContext):
-            if context.activity.type != ActivityTypes.message_reaction:
+            if not _simple_selector(context):
                 return False
 
             if reaction_type == "reactionsAdded":
@@ -575,18 +786,66 @@ class AgentApplication(Agent, Generic[StateT]):
 
         def __call(func: RouteHandler[StateT]) -> RouteHandler[StateT]:
             logger.debug(
-                f"Registering message reaction handler for route handler {func.__name__} with type: {reaction_type} with auth handlers: {auth_handlers}"
+                "Registering message reaction handler for route handler %s with type: %s with auth handlers: %s",
+                func.__name__,
+                reaction_type,
+                auth_handlers,
             )
             self.add_route(__selector, func, auth_handlers=auth_handlers, **kwargs)
             return func
 
         return __call
 
+    def message_reaction_added(
+        self,
+        channel_id: str | ChannelId | None = None,
+        auth_handlers: list[str] | None = None,
+        **kwargs,
+    ) -> _RouteDecorator[RouteHandler[StateT]]:
+        """
+        Register a handler specifically for the "reactionsAdded" message reaction as either a decorator or a method.
+
+        :param channel_id: Optional channel ID to match the incoming message.
+        :type channel_id: str | ChannelId | None
+        :param auth_handlers: Optional list of authorization handler IDs for the route.
+        :type auth_handlers: list[str] | None
+        :param kwargs: Additional route configuration passed to :meth:`microsoft_agents.hosting.core.AgentApplication.add_route`.
+        """
+        return self.message_reaction(
+            "reactionsAdded",
+            channel_id=channel_id,
+            auth_handlers=auth_handlers,
+            **kwargs,
+        )
+
+    def message_reactions_removed(
+        self,
+        channel_id: str | ChannelId | None = None,
+        auth_handlers: list[str] | None = None,
+        **kwargs,
+    ) -> _RouteDecorator[RouteHandler[StateT]]:
+        """
+        Register a handler specifically for the "reactionsRemoved" message reaction as either a decorator or a method.
+
+        :param channel_id: Optional channel ID to match the incoming message.
+        :type channel_id: str | ChannelId | None
+        :param auth_handlers: Optional list of authorization handler IDs for the route.
+        :type auth_handlers: list[str] | None
+        :param kwargs: Additional route configuration passed to :meth:`microsoft_agents.hosting.core.AgentApplication.add_route`.
+        """
+        return self.message_reaction(
+            "reactionsRemoved",
+            channel_id=channel_id,
+            auth_handlers=auth_handlers,
+            **kwargs,
+        )
+
     def message_update(
         self,
         type: MessageUpdateTypes | str,
         *,
-        auth_handlers: Optional[list[str]] = None,
+        channel_id: str | ChannelId | None = None,
+        auth_handlers: list[str] | None = None,
         **kwargs,
     ) -> _RouteDecorator[RouteHandler[StateT]]:
         """
@@ -602,14 +861,21 @@ class AgentApplication(Agent, Generic[StateT]):
 
         :param type: Message update category that must match the incoming activity.
         :type type: microsoft_agents.activity.MessageUpdateTypes | str
+        :param channel_id: Optional channel ID to filter the incoming activities.
+        :type channel_id: str | ChannelId | None
         :param auth_handlers: Optional list of authorization handler IDs for the route.
-        :type auth_handlers: Optional[list[str]]
+        :type auth_handlers: list[str] | None
         :param kwargs: Additional route configuration passed to :meth:`microsoft_agents.hosting.core.AgentApplication.add_route`.
         """
 
         update_type = type.value if isinstance(type, MessageUpdateTypes) else type
 
+        check_channel = _channel_selector(channel_id)
+
         def __selector(context: TurnContext):
+            if not check_channel(context):
+                return False
+
             if update_type == "editMessage":
                 if (
                     context.activity.type == ActivityTypes.message_update
@@ -640,7 +906,10 @@ class AgentApplication(Agent, Generic[StateT]):
 
         def __call(func: RouteHandler[StateT]) -> RouteHandler[StateT]:
             logger.debug(
-                f"Registering message update handler for route handler {func.__name__} with type: {update_type} with auth handlers: {auth_handlers}"
+                "Registering message update handler for route handler %s with type: %s with auth handlers: %s",
+                func.__name__,
+                update_type,
+                auth_handlers,
             )
             self.add_route(__selector, func, auth_handlers=auth_handlers, **kwargs)
             return func
@@ -652,7 +921,8 @@ class AgentApplication(Agent, Generic[StateT]):
         self,
         func: HandoffHandler[StateT],
         *,
-        auth_handlers: Optional[list[str]] = None,
+        channel_id: str | ChannelId | None = None,
+        auth_handlers: list[str] | None = None,
         **kwargs,
     ) -> HandoffHandler[StateT]: ...
 
@@ -660,15 +930,17 @@ class AgentApplication(Agent, Generic[StateT]):
     def handoff(
         self,
         *,
-        auth_handlers: Optional[list[str]] = None,
+        channel_id: str | ChannelId | None = None,
+        auth_handlers: list[str] | None = None,
         **kwargs: Any,
     ) -> _RouteDecorator[HandoffHandler[StateT]]: ...
 
     def handoff(
         self,
-        func: Optional[HandoffHandler[StateT]] = None,
+        func: HandoffHandler[StateT] | None = None,
         *,
-        auth_handlers: Optional[list[str]] = None,
+        channel_id: str | ChannelId | None = None,
+        auth_handlers: list[str] | None = None,
         **kwargs,
     ) -> HandoffHandler[StateT] | _RouteDecorator[HandoffHandler[StateT]]:
         """
@@ -682,17 +954,22 @@ class AgentApplication(Agent, Generic[StateT]):
                     print(continuation)
 
         :param func: Optional handler to register directly without using decorator syntax.
-        :type func: Optional[HandoffHandler[StateT]]
+        :type func: HandoffHandler[StateT] | None
+        :param channel_id: Optional channel ID to filter the incoming activities.
+        :type channel_id: str | ChannelId | None
         :param auth_handlers: Optional list of authorization handler IDs for the route.
-        :type auth_handlers: Optional[list[str]]
+        :type auth_handlers: list[str] | None
         :param kwargs: Additional route configuration passed to :meth:`microsoft_agents.hosting.core.AgentApplication.add_route`.
         """
 
-        def __selector(context: TurnContext) -> bool:
-            return (
-                context.activity.type == ActivityTypes.invoke
-                and context.activity.name == "handoff/action"
-            )
+        if kwargs.get("is_invoke") is False:
+            raise ValueError("Cannot set is_invoke to False for an invoke handler.")
+        kwargs["is_invoke"] = True
+
+        selector = _all_selector(
+            _invoke_event_selector("handoff/action"),
+            _channel_selector(channel_id),
+        )
 
         def __call(
             func: HandoffHandler[StateT],
@@ -713,10 +990,12 @@ class AgentApplication(Agent, Generic[StateT]):
                 )
 
             logger.debug(
-                f"Registering handoff handler for route handler {func.__name__} with auth handlers: {auth_handlers}"
+                "Registering handoff handler for route handler %s with auth handlers: %s",
+                func.__name__,
+                auth_handlers,
             )
 
-            self.add_route(__selector, __handler, auth_handlers=auth_handlers, **kwargs)
+            self.add_route(selector, __handler, auth_handlers=auth_handlers, **kwargs)
             return func
 
         if func is not None:
@@ -724,8 +1003,8 @@ class AgentApplication(Agent, Generic[StateT]):
         return __call
 
     def on_sign_in_success(
-        self, func: Callable[[TurnContext, StateT, Optional[str]], Awaitable[None]]
-    ) -> Callable[[TurnContext, StateT, Optional[str]], Awaitable[None]]:
+        self, func: Callable[[TurnContext, StateT, str | None], Awaitable[None]]
+    ) -> Callable[[TurnContext, StateT, str | None], Awaitable[None]]:
         """
         Register a callback that executes when a user successfully signs in.
 
@@ -737,18 +1016,20 @@ class AgentApplication(Agent, Generic[StateT]):
                     print("sign-in succeeded")
 
         :param func: Callable that handles the sign-in success event.
-        :type func: Callable[[TurnContext, StateT, Optional[str]], Awaitable[None]]
+        :type func: Callable[[TurnContext, StateT, str | None], Awaitable[None]]
         :raises ApplicationError: If authorization services are not configured.
         """
 
         if self._auth:
             logger.debug(
-                f"Registering sign-in success handler for route handler {func.__name__}"
+                "Registering sign-in success handler for route handler %s",
+                func.__name__,
             )
             self._auth.on_sign_in_success(func)
         else:
             logger.error(
-                f"Failed to register sign-in success handler for route handler {func.__name__}",
+                "Failed to register sign-in success handler for route handler %s",
+                func.__name__,
                 stack_info=True,
             )
             raise ApplicationError("""
@@ -758,8 +1039,8 @@ class AgentApplication(Agent, Generic[StateT]):
         return func
 
     def on_sign_in_failure(
-        self, func: Callable[[TurnContext, StateT, Optional[str]], Awaitable[None]]
-    ) -> Callable[[TurnContext, StateT, Optional[str]], Awaitable[None]]:
+        self, func: Callable[[TurnContext, StateT, str | None], Awaitable[None]]
+    ) -> Callable[[TurnContext, StateT, str | None], Awaitable[None]]:
         """
         Register a callback that executes when a user fails to sign in.
 
@@ -771,18 +1052,20 @@ class AgentApplication(Agent, Generic[StateT]):
                     print("sign-in failed")
 
         :param func: Callable that handles the sign-in failure event.
-        :type func: Callable[[TurnContext, StateT, Optional[str]], Awaitable[None]]
+        :type func: Callable[[TurnContext, StateT, str | None], Awaitable[None]]
         :raises ApplicationError: If authorization services are not configured.
         """
 
         if self._auth:
             logger.debug(
-                f"Registering sign-in failure handler for route handler {func.__name__}"
+                "Registering sign-in failure handler for route handler %s",
+                func.__name__,
             )
             self._auth.on_sign_in_failure(func)
         else:
             logger.error(
-                f"Failed to register sign-in failure handler for route handler {func.__name__}",
+                "Failed to register sign-in failure handler for route handler %s",
+                func.__name__,
                 stack_info=True,
             )
             raise ApplicationError("""
@@ -808,7 +1091,7 @@ class AgentApplication(Agent, Generic[StateT]):
         :type func: Callable[[TurnContext, Exception], Awaitable[None]]
         """
 
-        logger.debug(f"Registering the error handler {func.__name__} ")
+        logger.debug("Registering the error handler %s ", func.__name__)
         self._turn_error_handlers.append(func)
 
         return func
@@ -817,13 +1100,14 @@ class AgentApplication(Agent, Generic[StateT]):
         """
         Custom Turn State Factory
         """
-        logger.debug(f"Setting custom turn state factory: {func.__name__}")
+        logger.debug("Setting custom turn state factory: %s", func.__name__)
         self._turn_state_factory = func
         return func
 
     async def on_turn(self, context: TurnContext):
         logger.debug(
-            f"AgentApplication.on_turn(): Processing turn for context: {context.activity.id}"
+            "AgentApplication.on_turn(): Processing turn for context: %s",
+            context.activity.id,
         )
         await self._start_long_running_call(context, self._on_turn)
 
@@ -931,7 +1215,8 @@ class AgentApplication(Agent, Generic[StateT]):
                 input_files = state.temp.input_files if state.temp.input_files else []
                 for file_downloader in self._options.file_downloaders:
                     logger.info(
-                        f"Using file downloader: {file_downloader.__class__.__name__}"
+                        "Using file downloader: %s",
+                        file_downloader.__class__.__name__,
                     )
                     files = await file_downloader.download_files(context)
                     input_files.extend(files)
@@ -989,7 +1274,9 @@ class AgentApplication(Agent, Generic[StateT]):
 
         if not route_matched:
             logger.warning(
-                f"No route found for activity type: {context.activity.type} with text: {context.activity.text}"
+                "No route found for activity type: %s with text: %s",
+                context.activity.type,
+                context.activity.text,
             )
         if on_turn_span is not None:
             on_turn_span.share(
@@ -1006,7 +1293,9 @@ class AgentApplication(Agent, Generic[StateT]):
             and context.identity is not None
         ):
             logger.debug(
-                f"Starting long running call for context: {context.activity.id} with function: {func.__name__}"
+                "Starting long running call for context: %s with function: %s",
+                context.activity.id,
+                func.__name__,
             )
             return await context.adapter.continue_conversation_with_claims(
                 claims_identity=context.identity,
@@ -1042,7 +1331,7 @@ class AgentApplication(Agent, Generic[StateT]):
                 task.result()
             except Exception as e:
                 logger.error(
-                    f"Error occurred while replaying the turn.",
+                    "Error occurred while replaying the turn.",
                     exc_info=True,
                 )
 
@@ -1079,12 +1368,15 @@ class AgentApplication(Agent, Generic[StateT]):
         """
 
         logger.error(
-            f"An error occurred in the AgentApplication: {err}",
+            "An error occurred in the AgentApplication: %s",
+            err,
             exc_info=True,
         )
 
         for err_func in self._turn_error_handlers:
-            logger.info(f"Calling error handler {err_func.__name__} for error: {err}")
+            logger.info(
+                "Calling error handler %s for error: %s", err_func.__name__, err
+            )
             await err_func(context, err)
 
         if not self._turn_error_handlers:
