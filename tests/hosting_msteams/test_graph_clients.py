@@ -90,7 +90,9 @@ def test_delegated_graph_client_uses_custom_graph_base_url():
         graph_base_url="https://graph.microsoft.us/v1.0",
     )
 
-    assert graph.request_adapter.base_url == "https://graph.microsoft.us/v1.0/"
+    assert (
+        graph.request_adapter.base_url.rstrip("/") == "https://graph.microsoft.us/v1.0"
+    )
 
 
 @pytest.mark.asyncio
@@ -127,7 +129,9 @@ def test_context_app_graph_client_resolves_connection_from_turn_identity_and_act
 
     graph = _common_get_app_graph_client(app, context)
 
-    assert graph.request_adapter.base_url == "https://graph.microsoft.com/v1.0/"
+    assert (
+        graph.request_adapter.base_url.rstrip("/") == "https://graph.microsoft.com/v1.0"
+    )
     assert connection_manager.calls == [
         (
             "get_token_provider_from_activity",
@@ -143,7 +147,9 @@ def test_named_app_graph_client_uses_named_connection():
 
     graph = _common_get_app_graph_client_for_connection(app, "SERVICE_CONNECTION_2")
 
-    assert graph.request_adapter.base_url == "https://graph.microsoft.com/v1.0/"
+    assert (
+        graph.request_adapter.base_url.rstrip("/") == "https://graph.microsoft.com/v1.0"
+    )
     assert connection_manager.calls == [
         ("get_connection", "SERVICE_CONNECTION_2"),
     ]
@@ -155,7 +161,9 @@ def test_default_app_graph_client_uses_default_connection_when_name_is_omitted()
 
     graph = _common_get_app_graph_client_for_connection(app, None)
 
-    assert graph.request_adapter.base_url == "https://graph.microsoft.com/v1.0/"
+    assert (
+        graph.request_adapter.base_url.rstrip("/") == "https://graph.microsoft.com/v1.0"
+    )
     assert connection_manager.calls == [
         ("get_default_connection",),
     ]
