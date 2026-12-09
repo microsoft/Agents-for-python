@@ -567,8 +567,6 @@ class ChannelServiceAdapter(ChannelAdapter, ABC):
             raise ValueError("Channel ID is required in the conversation reference.")
         if not reference.agent or not reference.agent.id:
             raise ValueError("Agent ID is required in the conversation reference.")
-        if not reference.user or not reference.user.id:
-            raise ValueError("User ID is required in the conversation reference.")
         if not reference.service_url:
             raise ValueError("Service URL is required in the conversation reference.")
         if validate_conversation and (
