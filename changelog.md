@@ -4,6 +4,11 @@
 
 - **Outbound Host Validator Configuration**: Added `OutboundHostValidator.from_config()` to bind validator settings from dictionaries or `Configuration`. (#655).
 - **Loopback HTTP Opt-In**: Added the default-off `allow_http_for_loopback` setting (`AllowHttpForLoopback` in configuration) to permit HTTP requests to allowlisted loopback hosts when `allow_private_network_addresses` is also enabled (#655).
+- **Channel Service Host Validation**: Apply configured outbound host policies to proactive conversation creation and continuation, plus connector and user-token HTTP requests, including redirects and resolved addresses.
+
+## Breaking Changes
+
+- **Proactive Validation**: Proactive delivery now requires an authenticated identity with an incoming audience (`aud` or `appid`) and complete continuation references. Invalid requests are rejected before creating clients or running callbacks.
 
 # Microsoft 365 Agents SDK for Python - Release Notes v1.10.0
 
