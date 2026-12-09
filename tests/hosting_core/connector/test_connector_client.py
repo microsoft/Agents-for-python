@@ -4,6 +4,7 @@
 """Tests for ConversationsOperations using aiohttp TestServer."""
 
 import pytest
+from unittest.mock import Mock
 from aiohttp import ClientResponseError, web, ClientSession
 from aiohttp.test_utils import TestServer
 
@@ -713,7 +714,7 @@ class TestNormalizeConversationId:
     """Tests for ConversationsOperations._normalize_conversation_id and _should_sanitize_conversation_id."""
 
     def _make_ops(self):
-        return ConversationsOperations(None)
+        return ConversationsOperations(Mock(spec=ClientSession))
 
     # --- _should_sanitize_conversation_id ---
 
@@ -852,7 +853,9 @@ class TestNormalizeConversationId:
         assert result == conv_id
 
     def test_normalize_truncates_before_sanitizing(self):
-        ops = ConversationsOperations(None, max_conversation_id_length=5)
+        ops = ConversationsOperations(
+            Mock(spec=ClientSession), max_conversation_id_length=5
+        )
         conv_id = "ab/cd/ef"
         activity = Activity(
             type="message",

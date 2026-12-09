@@ -15,7 +15,12 @@ from microsoft_agents.activity import (
     ConversationReference,
     ResourceResponse,
 )
-from microsoft_agents.hosting.core import MemoryStorage
+from microsoft_agents.hosting.core import (
+    ChannelServiceAdapter,
+    ChannelServiceClientFactoryBase,
+    MemoryStorage,
+    OutboundHostValidator,
+)
 from microsoft_agents.hosting.core.turn_context import TurnContext
 from microsoft_agents.hosting.core.app.proactive import (
     Conversation,
@@ -589,3 +594,63 @@ class TestProactiveCreateConversation:
 
         await proactive.create_conversation(adapter, options)
         assert captured_channel_id == "msteams"
+
+
+class TestProactiveAdapterValidation:
+    @pytest.fixture
+    def proactive(self):
+        return Proactive(_make_app(storage=MemoryStorage()), ProactiveOptions())
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("operation", ["send_activity", "continue_conversation"])
+    @pytest.mark.parametrize("stored", [False, True])
+    @pytest.mark.parametrize(
+        ("invalid", "error", "message"),
+        [
+            ("host", RuntimeError, "service URL host is not allowed"),
+            ("http", RuntimeError, "service URL host is not allowed"),
+            ("user", ValueError, "User ID"),
+            ("audience", ValueError, "aud claim is required"),
+        ],
+    )
+    async def test_real_adapter_rejects_invalid_conversation_before_creating_clients(
+        self, mocker, proactive, operation, stored, invalid, error, message
+    ):
+        factory = mocker.Mock(spec=ChannelServiceClientFactoryBase)
+        adapter = ChannelServiceAdapter(
+            factory,
+            host_validator=OutboundHostValidator(
+                enabled=True,
+                hosts=["allowed.example"],
+                include_default_microsoft_hosts=False,
+            ),
+        )
+        reference = _make_reference(service_url="https://allowed.example/")
+        claims = {"aud": "app-id"}
+        if invalid == "host":
+            reference.service_url = "https://excluded.example/"
+        elif invalid == "http":
+            reference.service_url = "http://allowed.example/"
+        elif invalid == "user":
+            reference.user = ChannelAccount()
+        else:
+            claims = {"tid": "tenant"}
+        conversation = Conversation(claims=claims, conversation_reference=reference)
+        if stored:
+            await proactive.store_conversation(conversation)
+            target = reference.conversation.id
+        else:
+            target = conversation
+        handler = mocker.AsyncMock()
+
+        with pytest.raises(error, match=message):
+            if operation == "send_activity":
+                await proactive.send_activity(
+                    adapter, target, Activity(type="message", text="notification")
+                )
+            else:
+                await proactive.continue_conversation(adapter, target, handler)
+
+        factory.create_user_token_client.assert_not_awaited()
+        factory.create_connector_client.assert_not_awaited()
+        handler.assert_not_awaited()
