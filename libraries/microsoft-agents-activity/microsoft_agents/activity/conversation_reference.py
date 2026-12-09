@@ -4,7 +4,7 @@
 from __future__ import annotations
 
 from uuid import uuid4 as uuid
-from typing import Optional, Annotated, TYPE_CHECKING
+from typing import Annotated, TYPE_CHECKING
 
 from pydantic import Field
 
@@ -46,12 +46,12 @@ class ConversationReference(AgentsModel):
     """
 
     # optionals here are due to webchat
-    activity_id: Optional[NonEmptyString] = None
-    user: Optional[ChannelAccount] = None
+    activity_id: NonEmptyString | None = None
+    user: ChannelAccount | None = None
     agent: Annotated[ChannelAccount, Field(alias="bot")] = None
     conversation: ConversationAccount
-    channel_id: Optional[ChannelId] = None
-    locale: Optional[NonEmptyString] = None
+    channel_id: ChannelId | None = None
+    locale: NonEmptyString | None = None
     service_url: NonEmptyString = None
     request_id: str | None = None
 

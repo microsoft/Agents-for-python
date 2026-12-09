@@ -80,9 +80,8 @@ class HttpAdapterBase(ChannelServiceAdapter, ABC):
                 connection_manager,
                 **(channel_service_client_factory_options or {}),
             )
-        self._host_validator = host_validator or OutboundHostValidator(enabled=False)
 
-        super().__init__(factory)
+        super().__init__(factory, host_validator=host_validator)
 
     async def process_request(
         self, request: HttpRequestProtocol, agent: Agent
