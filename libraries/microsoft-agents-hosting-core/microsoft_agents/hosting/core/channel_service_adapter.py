@@ -66,6 +66,8 @@ class ChannelServiceAdapter(ChannelAdapter, ABC):
 
         :param channel_service_client_factory: The factory for creating channel service clients.
         :type channel_service_client_factory: :class:`microsoft_agents.hosting.core.channel_service_client_factory_base.ChannelServiceClientFactoryBase`
+        :param host_validator: Optional outbound URL policy. Validation is
+            disabled when no validator is supplied.
         """
         super().__init__()
         self._channel_service_client_factory = channel_service_client_factory
@@ -272,6 +274,19 @@ class ChannelServiceAdapter(ChannelAdapter, ABC):
         conversation_parameters: ConversationParameters,
         callback: Callable[[TurnContext], Awaitable],
     ):
+        """
+        Create a conversation and run the callback in its initial turn.
+
+        Validate the proactive identity and service URL before creating clients
+        or sending the conversation-creation request.
+
+        :param agent_app_id: Application ID used to create the proactive identity.
+        :param channel_id: Channel in which to create the conversation.
+        :param service_url: Target channel service URL.
+        :param audience: OAuth audience for the connector client.
+        :param conversation_parameters: Parameters sent to the channel service.
+        :param callback: Application callback for the newly created conversation.
+        """
         if not service_url:
             raise TypeError(
                 "CloudAdapter.create_conversation(): service_url is required."
@@ -282,29 +297,7 @@ class ChannelServiceAdapter(ChannelAdapter, ABC):
         claims_identity.claims[AuthenticationConstants.SERVICE_URL_CLAIM] = service_url
 
         use_anonymous_auth_callback = claims_identity.allow_anonymous
-
-        params = conversation_parameters
-        agent_id: str | None = None
-        if use_anonymous_auth_callback and params.agent:
-            agent_id = params.agent.id
-        else:
-            agent_id = claims_identity.get_incoming_audience()
-        if not agent_id:
-            raise TypeError("CloudAdapter.create_conversation(): agent_id is required.")
-
-        from microsoft_agents.hosting.core.app.proactive import (
-            CreateConversationOptions,
-        )
-
-        self._validate_create_conversation(
-            CreateConversationOptions(
-                identity=claims_identity,
-                channel_id=channel_id,
-                service_url=service_url,
-                audience=audience,
-                parameters=conversation_parameters,
-            )
-        )
+        self._validate_create_conversation(claims_identity, service_url)
 
         async with AsyncExitStack() as cleanup:
 
@@ -373,6 +366,14 @@ class ChannelServiceAdapter(ChannelAdapter, ABC):
         audience: str,
         callback: Callable[[TurnContext], Awaitable],
     ):
+        """
+        Validate a proactive turn, create its clients, and run the pipeline.
+
+        :param claims_identity: Authenticated identity with an incoming audience.
+        :param continuation_activity: Activity identifying the target conversation.
+        :param audience: OAuth audience for the connector client.
+        :param callback: Application callback to run after validation.
+        """
 
         use_anonymous_auth_callback = claims_identity.allow_anonymous
 
@@ -538,6 +539,7 @@ class ChannelServiceAdapter(ChannelAdapter, ABC):
 
     @staticmethod
     def _validate_continuation_activity(continuation_activity: Activity):
+        """Raise TypeError if the conversation or service URL is missing."""
 
         if not continuation_activity.conversation:
             raise TypeError(
@@ -553,6 +555,14 @@ class ChannelServiceAdapter(ChannelAdapter, ABC):
     def _validate_conversation_reference(
         reference: ConversationReference, validate_conversation: bool = True
     ):
+        """
+        Check that a reference contains the addressing required for delivery.
+
+        :param reference: Reference to validate.
+        :param validate_conversation: Whether to require an existing conversation
+            ID in addition to the channel, agent, user, and service URL.
+        :raises ValueError: If a required addressing field is missing.
+        """
         if not reference.channel_id:
             raise ValueError("Channel ID is required in the conversation reference.")
         if not reference.agent or not reference.agent.id:
@@ -571,17 +581,39 @@ class ChannelServiceAdapter(ChannelAdapter, ABC):
     def _validate_conversation(
         self, claims_identity: ClaimsIdentity, reference: ConversationReference
     ):
+        """
+        Validate proactive addressing, outbound URL policy, and identity.
+
+        :raises ValueError: If required addressing or identity claims are absent,
+            or anonymous proactive delivery is requested.
+        :raises RuntimeError: If the enabled host validator rejects the URL.
+        """
         self._validate_conversation_reference(reference)
         self._validate_outbound_service_url(reference.service_url)
         self._validate_proactive_identity(claims_identity)
 
-    def _validate_create_conversation(self, options: CreateConversationOptions):
-        options.validate()
-        assert options.service_url  # guaranteed to be truthy by the above step
-        self._validate_outbound_service_url(options.service_url)
-        self._validate_proactive_identity(options.identity)
+    def _validate_create_conversation(self, identity: ClaimsIdentity, service_url: str):
+        """
+        Validate a creation request without requiring an existing conversation.
+
+        :raises ValueError: If the service URL or incoming audience is missing,
+            or anonymous proactive delivery is requested.
+        :raises RuntimeError: If the enabled host validator rejects the URL.
+        """
+        if not service_url:
+            raise ValueError("Service URL is required for creating a conversation.")
+        self._validate_outbound_service_url(service_url)
+        self._validate_proactive_identity(identity)
 
     def _validate_outbound_service_url(self, service_url: str):
+        """
+        Check a nonempty service URL against the configured outbound host policy.
+
+        This is a URL-policy check, not a DNS-resolution check. Required-field
+        validation is performed by the calling validation helpers.
+
+        :raises RuntimeError: If the enabled host validator rejects the URL.
+        """
         if (
             self._host_validator.enabled
             and service_url
@@ -590,6 +622,15 @@ class ChannelServiceAdapter(ChannelAdapter, ABC):
             raise RuntimeError("The service URL host is not allowed.")
 
     def _validate_proactive_identity(self, identity: ClaimsIdentity):
+        """
+        Require an authenticated proactive identity with an incoming audience.
+
+        The incoming audience is resolved from the ``aud`` claim, falling back
+        to ``appid``.
+
+        :raises ValueError: If anonymous delivery is requested or neither claim
+            supplies an incoming audience.
+        """
         if identity.allow_anonymous:
             raise ValueError(
                 "Anonymous proactive delivery is not yet implemented in this SDK"
@@ -604,6 +645,7 @@ class ChannelServiceAdapter(ChannelAdapter, ABC):
         service_url: str,
         conversation_parameters: ConversationParameters,
     ) -> Activity:
+        """Build the initial event activity from a successful creation response."""
         # Create a conversation update activity to represent the result.
         activity = Activity.create_event_activity()
         activity.name = ActivityEventNames.create_conversation
@@ -625,6 +667,7 @@ class ChannelServiceAdapter(ChannelAdapter, ABC):
         oauth_scope: str | None = None,
         activity: Optional[Activity] = None,
     ) -> TurnContext:
+        """Create a turn context and populate its OAuth scope and identity state."""
         context = TurnContext(self, activity, claims_identity)
         context.turn_state[self.OAUTH_SCOPE_KEY] = oauth_scope
         context.turn_state[self.AGENT_IDENTITY_KEY] = claims_identity  # for back-compat

@@ -42,6 +42,7 @@ class AttachmentInfo:
     """Information about an attachment."""
 
     def __init__(self, **kwargs):
+        """Initialize attachment metadata from name, type, and views values."""
         self.name = kwargs.get("name")
         self.type = kwargs.get("type")
         self.views = kwargs.get("views")
@@ -60,9 +61,11 @@ def normalize_outgoing_activity(data: Any) -> Any:
 
 
 class AttachmentsOperations(AttachmentsBase, _BaseClient):
+    """Perform attachment requests using a borrowed connector session."""
 
-    def __init__(self, client: ClientSession | _ClientSessionFactory):
-        _BaseClient.__init__(self, client)
+    def __init__(self, client: ClientSession):
+        """Use the connector's session without taking ownership of it."""
+        _BaseClient.__init__(self, client, owns_client=False)
 
     @property
     def client(self) -> ClientSession:
@@ -183,9 +186,16 @@ class AttachmentsOperations(AttachmentsBase, _BaseClient):
 
 
 class ConversationsOperations(ConversationsBase, _BaseClient):
+    """Perform conversation requests using a borrowed connector session."""
 
-    def __init__(self, client: ClientSession | _ClientSessionFactory, **kwargs):
-        _BaseClient.__init__(self, client)
+    def __init__(self, client: ClientSession, **kwargs):
+        """
+        Initialize conversation operations without taking session ownership.
+
+        :param client: Session shared with the owning connector client.
+        :param kwargs: Optional ``max_conversation_id_length``, defaulting to 150.
+        """
+        _BaseClient.__init__(self, client, owns_client=False)
         self._max_conversation_id_length = kwargs.get("max_conversation_id_length", 150)
 
     @property
@@ -201,6 +211,7 @@ class ConversationsOperations(ConversationsBase, _BaseClient):
     def _normalize_conversation_id(
         self, conversation_id: str, activity: Optional[Activity] = None
     ) -> str:
+        """Truncate the ID and replace path characters for agentic agents traffic."""
         trimmed = conversation_id[: self._max_conversation_id_length]
         if activity is not None and self._should_sanitize_conversation_id(activity):
             return re.sub(r"[/\\#?]", "_", trimmed)
@@ -208,6 +219,7 @@ class ConversationsOperations(ConversationsBase, _BaseClient):
 
     @staticmethod
     def _should_sanitize_conversation_id(activity: Activity) -> bool:
+        """Return whether the activity has an agentic sender on the agents channel."""
         channel_id = activity.channel_id
         if not channel_id:
             return False
@@ -768,35 +780,46 @@ class ConversationsOperations(ConversationsBase, _BaseClient):
             return ResourceResponse.model_validate(data)
 
 
-class ConnectorClient(ConnectorClientBase):
+class ConnectorClient(_BaseClient, ConnectorClientBase):
     """
     ConnectorClient is a client for interacting with the Microsoft M365 Agents SDK Connector API.
     """
 
     def __init__(
-        self, endpoint: str, token: str, *, session: ClientSession | _ClientSessionFactory | None = None
+        self,
+        endpoint: str,
+        token: str,
+        *,
+        session: ClientSession | _ClientSessionFactory | None = None,
     ):
         """
         Initialize a new instance of ConnectorClient.
 
-        :param session: The aiohttp ClientSession to use for HTTP requests.
+        The client closes its session on close or async context-manager exit,
+        including a session supplied by the caller.
+
+        :param endpoint: Base URL for channel service requests.
+        :param token: Bearer token for authenticating requests.
+        :param session: Existing session, factory, or None to create a default
+            session. New sessions receive the normalized endpoint as ``base_url``;
+            supplied sessions must already have the appropriate base URL.
         """
         if not endpoint.endswith("/"):
             endpoint += "/"
 
         # Create session with the base URL
         _session = _BaseClient._create_session(
-            session,
-            constructor_args=dict(base_url=endpoint)
+            session, constructor_args=dict(base_url=endpoint)
         )
+        _BaseClient.__init__(self, _session)
 
         # Configure headers with JSON acceptance
         headers = {
             "Accept": "application/json",
             "Content-Type": "application/json",
-            "User-Agent": session.headers.get("User-Agent", get_product_info()),
+            "User-Agent": _session.headers.get("User-Agent", get_product_info()),
         }
-        session.headers.update(headers)
+        _session.headers.update(headers)
 
         logger.debug(
             "ConnectorClient initialized with endpoint: %s and headers: %s",
@@ -805,15 +828,32 @@ class ConnectorClient(ConnectorClientBase):
         )
 
         if len(token) > 1:
-            session.headers.update({"Authorization": f"Bearer {token}"})
+            _session.headers.update({"Authorization": f"Bearer {token}"})
 
-        self.client = session
         self._attachments = AttachmentsOperations(
             self.client
         )  # Will implement if needed
         self._conversations = ConversationsOperations(
             self.client
         )  # Will implement if needed
+
+    @property
+    def client(self) -> ClientSession:
+        """
+        Gets the underlying HTTP client session.
+
+        :return: The aiohttp ClientSession used for HTTP requests.
+        """
+        return self._client
+
+    @client.setter
+    def client(self, value: ClientSession) -> None:
+        """
+        Sets the underlying HTTP client session.
+
+        :param value: The aiohttp ClientSession to use for HTTP requests.
+        """
+        self._client = value
 
     @property
     def base_uri(self) -> str:
@@ -841,9 +881,3 @@ class ConnectorClient(ConnectorClientBase):
         :return: The conversations operations.
         """
         return self._conversations
-
-    async def close(self) -> None:
-        """Close the HTTP session."""
-        if self.client:
-            logger.debug("Closing ConnectorClient session")
-            await self.client.close()

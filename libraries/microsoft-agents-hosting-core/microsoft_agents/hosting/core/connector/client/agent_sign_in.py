@@ -17,8 +17,9 @@ logger = logging.getLogger(__name__)
 class AgentSignIn(AgentSignInBase, _BaseClient):
     """Implementation of agent sign-in operations."""
 
-    def __init__(self, client: ClientSession | _ClientSessionFactory):
-        _BaseClient.__init__(self, client)
+    def __init__(self, client: ClientSession):
+        """Use the token client's session without taking ownership of it."""
+        _BaseClient.__init__(self, client, owns_client=False)
 
     @property
     def client(self) -> ClientSession:

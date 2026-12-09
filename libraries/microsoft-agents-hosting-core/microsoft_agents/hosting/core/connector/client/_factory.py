@@ -1,14 +1,19 @@
 # Copyright (c) Microsoft Corporation. All rights reserved.
 # Licensed under the MIT License.
 
-from typing import Protocol, runtime_checkable, Self
+from typing import Protocol
 from aiohttp import ClientSession
 
+
 class _ClientSessionFactory(Protocol):
-    def __call__(self, constructor_args: dict | None = None, /) -> ClientSession: ...
+    """Create HTTP sessions from optional ClientSession constructor arguments."""
 
-@runtime_checkable
-class _FromClientSession(Protocol):
+    def __call__(self, constructor_args: dict | None = None, /) -> ClientSession:
+        """
+        Create a session whose lifetime is managed by the calling client.
 
-    @classmethod
-    def from_client_session(cls, session: ClientSession) -> Self: ...
+        :param constructor_args: Optional ClientSession keyword arguments, such
+            as ``base_url`` and ``headers``.
+        :return: A new aiohttp ClientSession.
+        """
+        ...

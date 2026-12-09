@@ -30,7 +30,7 @@ from ._base_client import _BaseClient
 logger = logging.getLogger(__name__)
 
 
-class UserTokenClient(UserTokenClientBase):
+class UserTokenClient(_BaseClient, UserTokenClientBase):
     """
     UserTokenClient is a client for interacting with the Microsoft M365 Agents SDK User Token API.
     """
@@ -46,10 +46,15 @@ class UserTokenClient(UserTokenClientBase):
         """
         Initialize a new instance of UserTokenClient.
 
+        The client closes its session on close or async context-manager exit,
+        including a session supplied by the caller.
+
         :param endpoint: The endpoint URL for the token service.
         :param token: The authentication token to use.
         :param app_id: The application ID.
-        :param session: The aiohttp ClientSession to use for HTTP requests.
+        :param session: Existing session, factory, or None to create a default
+            session. New sessions receive the normalized endpoint as ``base_url``;
+            supplied sessions must already have the appropriate base URL.
         """
         self._app_id = app_id
         if not self._app_id:
@@ -67,14 +72,15 @@ class UserTokenClient(UserTokenClientBase):
                 base_url=endpoint,
             ),
         )
+        _BaseClient.__init__(self, _session)
 
         # Configure headers with JSON acceptance
         headers = {
             "Accept": "application/json",
             "Content-Type": "application/json",
-            "User-Agent": _session.headers.get("User-Agent", get_product_info()),
+            "User-Agent": self.client.headers.get("User-Agent", get_product_info()),
         }
-        _session.headers.update(headers)
+        self.client.headers.update(headers)
         logger.debug(
             "Creating UserTokenClient with endpoint: %s and headers: %s",
             endpoint,
@@ -82,11 +88,20 @@ class UserTokenClient(UserTokenClientBase):
         )
 
         if len(token) > 1:
-            _session.headers.update({"Authorization": f"Bearer {token}"})
+            self.client.headers.update({"Authorization": f"Bearer {token}"})
 
-        self.client = _session
         self._agent_sign_in = AgentSignIn(self.client)
         self._user_token = UserToken(self.client)
+
+    @property
+    def client(self) -> ClientSession:
+        """Get the HTTP session shared by token and agent sign-in operations."""
+        return self._client
+
+    @client.setter
+    def client(self, value: ClientSession) -> None:
+        """It is the responsibility of the caller to ensure that the client session is properly managed."""
+        self._client = value
 
     @property
     def agent_sign_in(self) -> AgentSignInBase:
@@ -298,9 +313,3 @@ class UserTokenClient(UserTokenClientBase):
             final_redirect=final_redirect or "",
             fwd_url=fwd_url or "",
         )
-
-    async def close(self) -> None:
-        """Close the HTTP session."""
-        if self.client:
-            logger.debug("Closing UserTokenClient session")
-            await self.client.close()

@@ -52,16 +52,16 @@ class TeamsConnectorClient(ConnectorClient):
         :param auth_config: The authentication configuration.
         :param auth_provider: The authentication provider.
         :param scope: The scope for the authentication token.
+        :param session_factory: Optional factory receiving the API base URL as a
+            ClientSession constructor argument.
         :return: A new instance of TeamsConnectorClient.
         """
-        session = _BaseClient._create_session(
+        session: ClientSession = _BaseClient._create_session(
             session_factory,
             constructor_args=dict(
                 base_url=base_url,
             ),
-            ensure_headers={
-                "Accept": "application/json"
-            }
+            ensure_headers={"Accept": "application/json"},
         )
 
         token = await auth_provider.get_access_token(auth_config, scope)
@@ -69,6 +69,16 @@ class TeamsConnectorClient(ConnectorClient):
             session.headers.update({"Authorization": f"Bearer {token}"})
 
         return cls(session)
+
+    @property
+    def client(self) -> ClientSession:
+        """Get the underlying aiohttp ClientSession."""
+        return self._client
+
+    @client.setter
+    def client(self, value: ClientSession):
+        """Set the underlying aiohttp ClientSession."""
+        self._client = value
 
     async def get_conversation_member(
         self, conversation_id: str, user_id: str
@@ -348,8 +358,3 @@ class TeamsConnectorClient(ConnectorClient):
         ) as response:
             response.raise_for_status()
             return CancelOperationResponse.model_validate(await response.json())
-
-    async def close(self) -> None:
-        """Close the HTTP session."""
-        if self.client:
-            await self.client.close()

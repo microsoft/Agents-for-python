@@ -22,11 +22,14 @@ from microsoft_agents.hosting.core.telemetry.adapter import spans
 from .channel_service_client_factory_base import ChannelServiceClientFactoryBase
 from .security import OutboundHostValidator
 from .turn_context import TurnContext
+from .connector.client._factory import _ClientSessionFactory
 
 logger = logging.getLogger(__name__)
 
 
 class RestChannelServiceClientFactory(ChannelServiceClientFactoryBase):
+    """Create authenticated REST clients with optional outbound host validation."""
+
     _ANONYMOUS_TOKEN_PROVIDER = AnonymousTokenProvider()
 
     def __init__(
@@ -37,12 +40,30 @@ class RestChannelServiceClientFactory(ChannelServiceClientFactoryBase):
         *,
         validator: OutboundHostValidator | None = None,
     ) -> None:
+        """
+        Configure connector and user-token client construction.
+
+        :param connection_manager: Resolves token providers for outbound requests.
+        :param token_service_endpoint: Base URL for user-token service requests.
+        :param token_service_audience: OAuth audience for the user-token service.
+        :param validator: Optional validator used to create HTTP sessions for both
+            connector and user-token clients. None creates ordinary sessions;
+            restrictions are enforced only when the validator is enabled.
+        """
         self._connection_manager = connection_manager
         self._token_service_endpoint = token_service_endpoint
         self._token_service_audience = token_service_audience
-        self._validator = validator or OutboundHostValidator(enabled=False)
+        self._validator = validator
 
     async def _get_agentic_token(self, context: TurnContext, service_url: str) -> str:
+        """
+        Acquire an instance or user token for an agentic request.
+
+        :param context: Turn containing the agentic identity and activity.
+        :param service_url: Destination used to select the token provider.
+        :return: An access token for the agentic request.
+        :raises ValueError: If required identity fields or the token are missing.
+        """
         logger.info(
             "Creating connector client for agentic request to service_url: %s",
             service_url,
@@ -91,6 +112,10 @@ class RestChannelServiceClientFactory(ChannelServiceClientFactoryBase):
             raise ValueError("Failed to obtain token for agentic activity")
         return token
 
+    def _get_session_factory(self) -> _ClientSessionFactory | None:
+        """Return the configured validator's session factory, or None."""
+        return self._validator.client if self._validator else None
+
     async def create_connector_client(
         self,
         context: TurnContext | None,
@@ -100,6 +125,18 @@ class RestChannelServiceClientFactory(ChannelServiceClientFactoryBase):
         scopes: list[str] | None = None,
         use_anonymous: bool = False,
     ) -> ConnectorClientBase:
+        """
+        Acquire credentials and construct a connector for the target channel.
+
+        :param context: Optional turn context used for agentic auth and MCS routing.
+        :param claims_identity: Identity used to select credentials and token scope.
+        :param service_url: Target connector endpoint.
+        :param audience: OAuth audience for the connector token.
+        :param scopes: Optional scopes overriding those on the identity.
+        :param use_anonymous: Whether to use the anonymous token provider.
+        :return: An MCS or Teams connector client. The caller must close it.
+        :raises TypeError: If the service URL or audience is missing.
+        """
         if not service_url:
             raise TypeError(
                 "RestChannelServiceClientFactory.create_connector_client: service_url can't be None or Empty"
@@ -140,13 +177,13 @@ class RestChannelServiceClientFactory(ChannelServiceClientFactoryBase):
             ):
                 return MCSConnectorClient(
                     endpoint=service_url,
-                    client=self._validator.client,
+                    client=self._get_session_factory(),
                 )
 
             return TeamsConnectorClient(
                 endpoint=service_url,
                 token=token,
-                session=self._validator.client,
+                session=self._get_session_factory(),
             )
 
     async def create_user_token_client(
@@ -174,7 +211,7 @@ class RestChannelServiceClientFactory(ChannelServiceClientFactoryBase):
                     app_id=claims_identity.get_app_id(),
                     endpoint=self._token_service_endpoint,
                     token="",
-                    session=self._validator.client,
+                    session=self._get_session_factory(),
                 )
 
             if context.activity.is_agentic_request():
@@ -198,5 +235,5 @@ class RestChannelServiceClientFactory(ChannelServiceClientFactoryBase):
                 app_id=claims_identity.get_app_id(),
                 endpoint=self._token_service_endpoint,
                 token=token,
-                session=self._validator.client,
+                session=self._get_session_factory(),
             )

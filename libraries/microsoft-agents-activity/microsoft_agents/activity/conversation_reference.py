@@ -56,6 +56,7 @@ class ConversationReference(AgentsModel):
     request_id: str | None = None
 
     def get_continuation_activity(self) -> Activity:
+        """Create a continuation event addressed to this reference's agent."""
         from .activity import Activity
 
         return pick_model(
