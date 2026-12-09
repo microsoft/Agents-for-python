@@ -15,6 +15,7 @@ from ..conversations_base import ConversationsBase
 from ..client._base_client import _BaseClient
 from .._utils import _handle_request_error
 from ..get_product_info import get_product_info
+from ..client._factory import _ClientSessionFactory
 
 logger = logging.getLogger(__name__)
 
@@ -26,7 +27,7 @@ class MCSConversations(ConversationsBase, _BaseClient):
     Only supports SendToConversation and ReplyToActivity operations.
     """
 
-    def __init__(self, client: ClientSession, endpoint: str):
+    def __init__(self, client: ClientSession | _ClientSessionFactory, endpoint: str):
         _BaseClient.__init__(self, client)
         self._endpoint = endpoint
 
@@ -213,7 +214,7 @@ class MCSConnectorClient(ConnectorClientBase):
     All other operations will raise NotImplementedError.
     """
 
-    def __init__(self, endpoint: str, client: Optional[ClientSession] = None):
+    def __init__(self, endpoint: str, client: ClientSession | _ClientSessionFactory | None= None):
         """
         Initialize the MCS Connector Client.
 
@@ -224,7 +225,7 @@ class MCSConnectorClient(ConnectorClientBase):
             raise ValueError("endpoint is required")
 
         self._endpoint = endpoint
-        self._client = client or ClientSession()
+        self._client = _BaseClient._create_session(client)
         headers = {
             "Accept": "application/json",
             "Content-Type": "application/json",

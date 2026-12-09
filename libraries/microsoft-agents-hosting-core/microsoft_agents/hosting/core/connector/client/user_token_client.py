@@ -3,6 +3,8 @@
 
 """User Token Client for Microsoft Agents."""
 
+from __future__ import annotations
+
 import logging
 from aiohttp import ClientSession
 
@@ -22,6 +24,8 @@ from ..agent_sign_in_base import AgentSignInBase
 
 from .agent_sign_in import AgentSignIn
 from .user_token import UserToken
+from ._factory import _ClientSessionFactory
+from ._base_client import _BaseClient
 
 logger = logging.getLogger(__name__)
 
@@ -37,7 +41,7 @@ class UserTokenClient(UserTokenClientBase):
         token: str,
         *,
         app_id: str | None = None,
-        session: ClientSession | None = None,
+        session: ClientSession | _ClientSessionFactory | None = None,
     ):
         """
         Initialize a new instance of UserTokenClient.
@@ -57,16 +61,20 @@ class UserTokenClient(UserTokenClientBase):
         if not endpoint.endswith("/"):
             endpoint += "/"
 
-        # Create session with the base URL
-        session = session or ClientSession(base_url=endpoint)
+        _session = _BaseClient._create_session(
+            session,
+            constructor_args=dict(
+                base_url=endpoint,
+            ),
+        )
 
         # Configure headers with JSON acceptance
         headers = {
             "Accept": "application/json",
             "Content-Type": "application/json",
-            "User-Agent": session.headers.get("User-Agent", get_product_info()),
+            "User-Agent": _session.headers.get("User-Agent", get_product_info()),
         }
-        session.headers.update(headers)
+        _session.headers.update(headers)
         logger.debug(
             "Creating UserTokenClient with endpoint: %s and headers: %s",
             endpoint,
@@ -74,9 +82,9 @@ class UserTokenClient(UserTokenClientBase):
         )
 
         if len(token) > 1:
-            session.headers.update({"Authorization": f"Bearer {token}"})
+            _session.headers.update({"Authorization": f"Bearer {token}"})
 
-        self.client = session
+        self.client = _session
         self._agent_sign_in = AgentSignIn(self.client)
         self._user_token = UserToken(self.client)
 

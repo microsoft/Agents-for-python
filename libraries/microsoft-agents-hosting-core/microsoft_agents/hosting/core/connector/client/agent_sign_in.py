@@ -9,6 +9,7 @@ from ..telemetry import user_token_client_spans as spans
 from ..agent_sign_in_base import AgentSignInBase
 from .._utils import _handle_request_error
 from ._base_client import _BaseClient
+from ._factory import _ClientSessionFactory
 
 logger = logging.getLogger(__name__)
 
@@ -16,7 +17,7 @@ logger = logging.getLogger(__name__)
 class AgentSignIn(AgentSignInBase, _BaseClient):
     """Implementation of agent sign-in operations."""
 
-    def __init__(self, client: ClientSession):
+    def __init__(self, client: ClientSession | _ClientSessionFactory):
         _BaseClient.__init__(self, client)
 
     @property

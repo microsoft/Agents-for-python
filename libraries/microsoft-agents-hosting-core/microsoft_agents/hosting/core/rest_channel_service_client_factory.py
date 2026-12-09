@@ -3,6 +3,8 @@
 
 import logging
 
+from aiohttp import ClientSession
+
 from microsoft_agents.activity import RoleTypes
 from microsoft_agents.hosting.core.authorization import (
     AuthenticationConstants,
@@ -18,6 +20,7 @@ from microsoft_agents.hosting.core.connector.mcs import MCSConnectorClient
 from microsoft_agents.hosting.core.telemetry.adapter import spans
 
 from .channel_service_client_factory_base import ChannelServiceClientFactoryBase
+from .security import OutboundHostValidator
 from .turn_context import TurnContext
 
 logger = logging.getLogger(__name__)
@@ -31,10 +34,13 @@ class RestChannelServiceClientFactory(ChannelServiceClientFactoryBase):
         connection_manager: Connections,
         token_service_endpoint=AuthenticationConstants.AGENTS_SDK_OAUTH_URL,
         token_service_audience=AuthenticationConstants.AGENTS_SDK_SCOPE,
+        *,
+        validator: OutboundHostValidator | None = None,
     ) -> None:
         self._connection_manager = connection_manager
         self._token_service_endpoint = token_service_endpoint
         self._token_service_audience = token_service_audience
+        self._validator = validator or OutboundHostValidator(enabled=False)
 
     async def _get_agentic_token(self, context: TurnContext, service_url: str) -> str:
         logger.info(
@@ -134,11 +140,13 @@ class RestChannelServiceClientFactory(ChannelServiceClientFactoryBase):
             ):
                 return MCSConnectorClient(
                     endpoint=service_url,
+                    client=self._validator.client,
                 )
 
             return TeamsConnectorClient(
                 endpoint=service_url,
                 token=token,
+                session=self._validator.client,
             )
 
     async def create_user_token_client(
@@ -166,6 +174,7 @@ class RestChannelServiceClientFactory(ChannelServiceClientFactoryBase):
                     app_id=claims_identity.get_app_id(),
                     endpoint=self._token_service_endpoint,
                     token="",
+                    session=self._validator.client,
                 )
 
             if context.activity.is_agentic_request():
@@ -189,4 +198,5 @@ class RestChannelServiceClientFactory(ChannelServiceClientFactoryBase):
                 app_id=claims_identity.get_app_id(),
                 endpoint=self._token_service_endpoint,
                 token=token,
+                session=self._validator.client,
             )

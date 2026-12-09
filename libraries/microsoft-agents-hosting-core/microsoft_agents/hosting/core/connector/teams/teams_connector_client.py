@@ -28,6 +28,8 @@ from microsoft_agents.activity.teams import (
     CancelOperationResponse,
     ChannelInfo,
 )
+from ..client._factory import _ClientSessionFactory
+from ..client._base_client import _BaseClient
 
 
 class TeamsConnectorClient(ConnectorClient):
@@ -40,6 +42,8 @@ class TeamsConnectorClient(ConnectorClient):
         auth_config: AgentAuthConfiguration,
         auth_provider: AccessTokenProviderBase,
         scope: str,
+        *,
+        session_factory: _ClientSessionFactory | None = None,
     ) -> "TeamsConnectorClient":
         """
         Creates a new instance of TeamsConnectorClient with authentication.
@@ -50,8 +54,14 @@ class TeamsConnectorClient(ConnectorClient):
         :param scope: The scope for the authentication token.
         :return: A new instance of TeamsConnectorClient.
         """
-        session = ClientSession(
-            base_url=base_url, headers={"Accept": "application/json"}
+        session = _BaseClient._create_session(
+            session_factory,
+            constructor_args=dict(
+                base_url=base_url,
+            ),
+            ensure_headers={
+                "Accept": "application/json"
+            }
         )
 
         token = await auth_provider.get_access_token(auth_config, scope)

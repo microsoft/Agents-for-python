@@ -3,6 +3,8 @@
 
 """Connector Client for Microsoft Agents."""
 
+from __future__ import annotations
+
 import logging
 import re
 from typing import Any, Optional
@@ -31,6 +33,7 @@ from ..get_product_info import get_product_info
 from ..telemetry import connector_spans as spans
 from .._utils import _handle_request_error
 from ._base_client import _BaseClient
+from ._factory import _ClientSessionFactory
 
 logger = logging.getLogger(__name__)
 
@@ -58,7 +61,7 @@ def normalize_outgoing_activity(data: Any) -> Any:
 
 class AttachmentsOperations(AttachmentsBase, _BaseClient):
 
-    def __init__(self, client: ClientSession):
+    def __init__(self, client: ClientSession | _ClientSessionFactory):
         _BaseClient.__init__(self, client)
 
     @property
@@ -181,7 +184,7 @@ class AttachmentsOperations(AttachmentsBase, _BaseClient):
 
 class ConversationsOperations(ConversationsBase, _BaseClient):
 
-    def __init__(self, client: ClientSession, **kwargs):
+    def __init__(self, client: ClientSession | _ClientSessionFactory, **kwargs):
         _BaseClient.__init__(self, client)
         self._max_conversation_id_length = kwargs.get("max_conversation_id_length", 150)
 
@@ -771,7 +774,7 @@ class ConnectorClient(ConnectorClientBase):
     """
 
     def __init__(
-        self, endpoint: str, token: str, *, session: ClientSession | None = None
+        self, endpoint: str, token: str, *, session: ClientSession | _ClientSessionFactory | None = None
     ):
         """
         Initialize a new instance of ConnectorClient.
@@ -782,7 +785,10 @@ class ConnectorClient(ConnectorClientBase):
             endpoint += "/"
 
         # Create session with the base URL
-        session = session or ClientSession(base_url=endpoint)
+        _session = _BaseClient._create_session(
+            session,
+            constructor_args=dict(base_url=endpoint)
+        )
 
         # Configure headers with JSON acceptance
         headers = {

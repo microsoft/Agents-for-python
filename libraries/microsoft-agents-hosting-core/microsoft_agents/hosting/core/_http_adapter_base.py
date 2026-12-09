@@ -79,6 +79,7 @@ class HttpAdapterBase(ChannelServiceAdapter, ABC):
             factory = RestChannelServiceClientFactory(
                 connection_manager,
                 **(channel_service_client_factory_options or {}),
+                validator=host_validator,
             )
 
         super().__init__(factory, host_validator=host_validator)

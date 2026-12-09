@@ -6,16 +6,18 @@ from typing import Any, Callable
 
 from aiohttp import ClientSession
 
+from microsoft_agents.hosting.core.security import OutboundHostValidator
+
 from ...header_propagation import HeaderPropagationContext
+from ._factory import _ClientSessionFactory
 
 logger = logging.getLogger(__name__)
-
 
 class _ClientSessionWrapper:
     """ClientSession wrapper that merges propagated headers per request."""
 
-    def __init__(self, session: ClientSession):
-        self._session = session
+    def __init__(self, session: ClientSession | _ClientSessionFactory):
+        self._session = _BaseClient._create_session(session)
 
     def __getattr__(self, name: str) -> Any:
         return getattr(self._session, name)
@@ -82,8 +84,8 @@ class _ClientSessionWrapper:
 
 class _BaseClient:
 
-    def __init__(self, client: ClientSession):
-        self._client = client
+    def __init__(self, client: ClientSession | _ClientSessionFactory):
+        self._client = client if isinstance(client, ClientSession) else client()
 
     def _wrapped_client(self) -> _ClientSessionWrapper:
         """
@@ -92,3 +94,25 @@ class _BaseClient:
         :return: The wrapped ClientSession.
         """
         return _ClientSessionWrapper(self._client)
+
+    @staticmethod
+    def _create_session(
+        session: ClientSession | _ClientSessionFactory | None,
+        constructor_args: dict | None = None,
+        *,
+        default: ClientSession | None = None,
+        ensure_headers: dict | None = None
+    ) -> ClientSession:
+        result: ClientSession
+        if isinstance(session, ClientSession):
+            result = session
+        elif session is None:
+            if default is not None:
+                result = default
+            else:
+                result = ClientSession(**(constructor_args or {}))
+        else:
+            result = session(constructor_args)
+        if ensure_headers:
+            result.headers.update(ensure_headers)
+        return result
