@@ -6,7 +6,7 @@ from __future__ import annotations
 from abc import ABC
 from contextlib import AsyncExitStack
 from http import HTTPStatus
-from typing import Awaitable, Callable, Optional, cast
+from typing import Awaitable, Callable, Optional, cast, TYPE_CHECKING
 from uuid import uuid4
 
 from microsoft_agents.activity import (
@@ -25,7 +25,6 @@ from microsoft_agents.activity import (
     ExpectedReplies,
     InvokeResponse,
     ResourceResponse,
-    RoleTypes,
 )
 from microsoft_agents.hosting.core.connector import (
     ConnectorClientBase,
@@ -35,12 +34,15 @@ from microsoft_agents.hosting.core.authorization import (
     AuthenticationConstants,
     ClaimsIdentity,
 )
-from microsoft_agents.hosting.core.app.proactive import CreateConversationOptions, ConversationReferenceBuilder
 from microsoft_agents.hosting.core.telemetry.adapter import spans
 from .channel_service_client_factory_base import ChannelServiceClientFactoryBase
 from .channel_adapter import ChannelAdapter
 from .turn_context import TurnContext
 from .security import OutboundHostValidator
+
+if TYPE_CHECKING:
+    from microsoft_agents.hosting.core.app.proactive import CreateConversationOptions
+
 
 class ChannelServiceAdapter(ChannelAdapter, ABC):
     """An adapter that implements the Activity Protocol and can be hosted in different cloud
@@ -55,10 +57,10 @@ class ChannelServiceAdapter(ChannelAdapter, ABC):
     _AGENT_CONNECTOR_CLIENT_KEY = "ConnectorClient"
 
     def __init__(
-            self,
-            channel_service_client_factory: ChannelServiceClientFactoryBase,
-            host_validator: OutboundHostValidator | None = None,    
-        ):
+        self,
+        channel_service_client_factory: ChannelServiceClientFactoryBase,
+        host_validator: OutboundHostValidator | None = None,
+    ):
         """
         Initialize the ChannelServiceAdapter.
 
@@ -282,25 +284,25 @@ class ChannelServiceAdapter(ChannelAdapter, ABC):
         use_anonymous_auth_callback = claims_identity.allow_anonymous
 
         params = conversation_parameters
-        if not params.conversation or not params.conversation.id:
-            raise TypeError(
-                "CloudAdapter.create_conversation(): conversation_parameters.conversation and its id are required."
-            )
-        reference = ConversationReferenceBuilder.create(
-            channel_id=channel_id,
-            conversation_id=params.conversation.id,
-        ).with_user(
-            user_id=params.members[0].id if params.members else agent_app_id,
-            user_name=params.members[0].name if params.members else None
-        ).build()
+        agent_id: str | None = None
+        if use_anonymous_auth_callback and params.agent:
+            agent_id = params.agent.id
+        else:
+            agent_id = claims_identity.get_incoming_audience()
+        if not agent_id:
+            raise TypeError("CloudAdapter.create_conversation(): agent_id is required.")
+
+        from microsoft_agents.hosting.core.app.proactive import (
+            CreateConversationOptions,
+        )
 
         self._validate_create_conversation(
             CreateConversationOptions(
                 identity=claims_identity,
                 channel_id=channel_id,
-                service_url=reference.service_url,
+                service_url=service_url,
                 audience=audience,
-                parameters=conversation_parameters
+                parameters=conversation_parameters,
             )
         )
 
@@ -375,7 +377,9 @@ class ChannelServiceAdapter(ChannelAdapter, ABC):
         use_anonymous_auth_callback = claims_identity.allow_anonymous
 
         self._validate_continuation_activity(continuation_activity)
-        self._validate_conversation(claims_identity, continuation_activity.get_conversation_reference())
+        self._validate_conversation(
+            claims_identity, continuation_activity.get_conversation_reference()
+        )
 
         async with AsyncExitStack() as cleanup:
 
@@ -546,7 +550,9 @@ class ChannelServiceAdapter(ChannelAdapter, ABC):
             )
 
     @staticmethod
-    def _validate_conversation_reference(reference: ConversationReference, validate_conversation: bool = True):
+    def _validate_conversation_reference(
+        reference: ConversationReference, validate_conversation: bool = True
+    ):
         if not reference.channel_id:
             raise ValueError("Channel ID is required in the conversation reference.")
         if not reference.agent or not reference.agent.id:
@@ -555,28 +561,39 @@ class ChannelServiceAdapter(ChannelAdapter, ABC):
             raise ValueError("User ID is required in the conversation reference.")
         if not reference.service_url:
             raise ValueError("Service URL is required in the conversation reference.")
-        if validate_conversation and (not reference.conversation or not reference.conversation.id):
-                raise ValueError("Conversation ID is required in the conversation reference.")
+        if validate_conversation and (
+            not reference.conversation or not reference.conversation.id
+        ):
+            raise ValueError(
+                "Conversation ID is required in the conversation reference."
+            )
 
-
-    def _validate_conversation(self, claims_identity: ClaimsIdentity, reference: ConversationReference):
+    def _validate_conversation(
+        self, claims_identity: ClaimsIdentity, reference: ConversationReference
+    ):
         self._validate_conversation_reference(reference)
         self._validate_outbound_service_url(reference.service_url)
         self._validate_proactive_identity(claims_identity)
 
     def _validate_create_conversation(self, options: CreateConversationOptions):
         options.validate()
-        assert options.service_url # guaranteed to be truthy by the above step
+        assert options.service_url  # guaranteed to be truthy by the above step
         self._validate_outbound_service_url(options.service_url)
         self._validate_proactive_identity(options.identity)
 
     def _validate_outbound_service_url(self, service_url: str):
-        if self._host_validator.enabled and service_url and self._host_validator.is_allowed(service_url):
+        if (
+            self._host_validator.enabled
+            and service_url
+            and not self._host_validator.is_allowed(service_url)
+        ):
             raise RuntimeError("The service URL host is not allowed.")
 
     def _validate_proactive_identity(self, identity: ClaimsIdentity):
         if identity.allow_anonymous:
-            raise ValueError("Anonymous proactive delivery is not yet implemented in this SDK")
+            raise ValueError(
+                "Anonymous proactive delivery is not yet implemented in this SDK"
+            )
         elif not identity.get_incoming_audience():
             raise ValueError("aud claim is required in Claims")
 
