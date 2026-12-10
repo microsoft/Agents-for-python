@@ -15,6 +15,7 @@ from ..telemetry import user_token_client_spans as spans
 from ..user_token_base import UserTokenBase
 from .._utils import _handle_request_error
 from ._base_client import _BaseClient
+from ._factory import _ClientSessionFactory
 
 logger = logging.getLogger(__name__)
 
@@ -23,7 +24,8 @@ class UserToken(UserTokenBase, _BaseClient):
     """Implementation of user token operations."""
 
     def __init__(self, client: ClientSession):
-        _BaseClient.__init__(self, client)
+        """Use the token client's session without taking ownership of it."""
+        _BaseClient.__init__(self, client, owns_client=False)
         self.client = self._client
 
     @property
@@ -43,6 +45,15 @@ class UserToken(UserTokenBase, _BaseClient):
         channel_id: str | None = None,
         code: str | None = None,
     ) -> TokenResponse:
+        """
+        Retrieve a user's token for a configured OAuth connection.
+
+        :param user_id: Channel-specific user identifier.
+        :param connection_name: Name of the configured OAuth connection.
+        :param channel_id: Optional channel ID, normalized to its base channel.
+        :param code: Optional verification code from sign-in.
+        :return: The token response, or an empty response when no token is found.
+        """
 
         channel_id = ChannelId.get_channel(channel_id)
 

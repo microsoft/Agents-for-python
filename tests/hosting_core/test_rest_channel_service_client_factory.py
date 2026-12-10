@@ -1,12 +1,20 @@
 # Copyright (c) Microsoft Corporation. All rights reserved.
 # Licensed under the MIT License.
 
+import socket
+
 import pytest
+from aiohttp import TCPConnector, web
+from aiohttp.test_utils import TestServer
 
 from microsoft_agents.activity import Activity, RoleTypes, ChannelAccount
 from microsoft_agents.hosting.core import (
+    ConnectorClientBase,
+    HttpAdapterBase,
+    OutboundHostValidator,
     RestChannelServiceClientFactory,
     TurnContext,
+    UserTokenClientBase,
 )
 from microsoft_agents.hosting.core.authorization import (
     AuthenticationConstants,
@@ -17,6 +25,7 @@ from microsoft_agents.hosting.core.authorization import (
     ConnectionSettingsBase,
 )
 from microsoft_agents.hosting.core.connector.teams import TeamsConnectorClient
+from microsoft_agents.hosting.core.security._connector import _SSRFError
 
 from tests._common.data import DEFAULT_TEST_VALUES
 
@@ -101,10 +110,9 @@ class TestRestChannelServiceClientFactory:
         context_flag,
     ):
         mock_connector_client = mocker.Mock(spec=TeamsConnectorClient)
-        mocker.patch.object(
-            TeamsConnectorClient,
-            "__new__",
-            side_effect=lambda cls, *args, **kwargs: mock_connector_client,
+        constructor = mocker.patch(
+            "microsoft_agents.hosting.core.rest_channel_service_client_factory.TeamsConnectorClient",
+            return_value=mock_connector_client,
         )
 
         factory = RestChannelServiceClientFactory(
@@ -129,8 +137,8 @@ class TestRestChannelServiceClientFactory:
         )
 
         # verify
-        TeamsConnectorClient.__new__.assert_called_once_with(
-            TeamsConnectorClient, endpoint=DEFAULTS.service_url, token=""
+        constructor.assert_called_once_with(
+            endpoint=DEFAULTS.service_url, token="", session=None
         )
         assert res == mock_connector_client
 
@@ -155,10 +163,9 @@ class TestRestChannelServiceClientFactory:
     ):
         # setup
         mock_connector_client = mocker.Mock(spec=TeamsConnectorClient)
-        mocker.patch.object(
-            TeamsConnectorClient,
-            "__new__",
-            side_effect=lambda cls, *args, **kwargs: mock_connector_client,
+        constructor = mocker.patch(
+            "microsoft_agents.hosting.core.rest_channel_service_client_factory.TeamsConnectorClient",
+            return_value=mock_connector_client,
         )
 
         token_provider = mocker.Mock(spec=AccessTokenProviderBase)
@@ -200,8 +207,8 @@ class TestRestChannelServiceClientFactory:
         token_provider.get_access_token.assert_called_once_with(
             audience, [f"{audience}/.default"]
         )
-        TeamsConnectorClient.__new__.assert_called_once_with(
-            TeamsConnectorClient, endpoint=DEFAULTS.service_url, token=DEFAULTS.token
+        constructor.assert_called_once_with(
+            endpoint=DEFAULTS.service_url, token=DEFAULTS.token, session=None
         )
 
     @pytest.mark.parametrize(
@@ -225,10 +232,9 @@ class TestRestChannelServiceClientFactory:
     ):
         # setup
         mock_connector_client = mocker.Mock(spec=TeamsConnectorClient)
-        mocker.patch.object(
-            TeamsConnectorClient,
-            "__new__",
-            side_effect=lambda cls, *args, **kwargs: mock_connector_client,
+        constructor = mocker.patch(
+            "microsoft_agents.hosting.core.rest_channel_service_client_factory.TeamsConnectorClient",
+            return_value=mock_connector_client,
         )
 
         token_provider = mocker.Mock(spec=AccessTokenProviderBase)
@@ -266,8 +272,8 @@ class TestRestChannelServiceClientFactory:
         )
         assert token_provider.get_access_token.call_count == 1
         token_provider.get_access_token.assert_called_once_with(audience, scopes)
-        TeamsConnectorClient.__new__.assert_called_once_with(
-            TeamsConnectorClient, endpoint=DEFAULTS.service_url, token=DEFAULTS.token
+        constructor.assert_called_once_with(
+            endpoint=DEFAULTS.service_url, token=DEFAULTS.token, session=None
         )
 
     @pytest.mark.parametrize("alt_blueprint", [True, False])
@@ -277,10 +283,9 @@ class TestRestChannelServiceClientFactory:
     ):
         # setup
         mock_connector_client = mocker.Mock(spec=TeamsConnectorClient)
-        mocker.patch.object(
-            TeamsConnectorClient,
-            "__new__",
-            side_effect=lambda cls, *args, **kwargs: mock_connector_client,
+        constructor = mocker.patch(
+            "microsoft_agents.hosting.core.rest_channel_service_client_factory.TeamsConnectorClient",
+            return_value=mock_connector_client,
         )
 
         token_provider = mocker.Mock(spec=AccessTokenProviderBase)
@@ -332,8 +337,8 @@ class TestRestChannelServiceClientFactory:
         token_provider.get_agentic_instance_token.assert_called_once_with(
             "tenant_id", "agentic_app_id"
         )
-        TeamsConnectorClient.__new__.assert_called_once_with(
-            TeamsConnectorClient, endpoint=DEFAULTS.service_url, token=DEFAULTS.token
+        constructor.assert_called_once_with(
+            endpoint=DEFAULTS.service_url, token=DEFAULTS.token, session=None
         )
 
     @pytest.mark.asyncio
@@ -344,10 +349,9 @@ class TestRestChannelServiceClientFactory:
         must still work via the generic ``config`` attribute."""
         # setup
         mock_connector_client = mocker.Mock(spec=TeamsConnectorClient)
-        mocker.patch.object(
-            TeamsConnectorClient,
-            "__new__",
-            side_effect=lambda cls, *args, **kwargs: mock_connector_client,
+        mocker.patch(
+            "microsoft_agents.hosting.core.rest_channel_service_client_factory.TeamsConnectorClient",
+            return_value=mock_connector_client,
         )
 
         token_provider = mocker.Mock(spec=AccessTokenProviderBase)
@@ -394,10 +398,9 @@ class TestRestChannelServiceClientFactory:
         should simply skip the alternate-blueprint redirect."""
         # setup
         mock_connector_client = mocker.Mock(spec=TeamsConnectorClient)
-        mocker.patch.object(
-            TeamsConnectorClient,
-            "__new__",
-            side_effect=lambda cls, *args, **kwargs: mock_connector_client,
+        mocker.patch(
+            "microsoft_agents.hosting.core.rest_channel_service_client_factory.TeamsConnectorClient",
+            return_value=mock_connector_client,
         )
 
         token_provider = mocker.Mock(spec=AccessTokenProviderBase)
@@ -437,10 +440,9 @@ class TestRestChannelServiceClientFactory:
     ):
         # setup
         mock_connector_client = mocker.Mock(spec=TeamsConnectorClient)
-        mocker.patch.object(
-            TeamsConnectorClient,
-            "__new__",
-            side_effect=lambda cls, *args, **kwargs: mock_connector_client,
+        constructor = mocker.patch(
+            "microsoft_agents.hosting.core.rest_channel_service_client_factory.TeamsConnectorClient",
+            return_value=mock_connector_client,
         )
 
         token_provider = mocker.Mock(spec=AccessTokenProviderBase)
@@ -495,6 +497,327 @@ class TestRestChannelServiceClientFactory:
             "agentic_user_id",
             [AuthenticationConstants.APX_PRODUCTION_SCOPE],
         )
-        TeamsConnectorClient.__new__.assert_called_once_with(
-            TeamsConnectorClient, endpoint=DEFAULTS.service_url, token=DEFAULTS.token
+        constructor.assert_called_once_with(
+            endpoint=DEFAULTS.service_url, token=DEFAULTS.token, session=None
         )
+
+
+@pytest.mark.integration
+class TestValidatedClientTransport:
+    @pytest.fixture(params=["connector", "mcs", "token"])
+    def kind(self, request):
+        return request.param
+
+    @pytest.fixture
+    def connections(self, mocker):
+        provider = mocker.Mock(spec=AccessTokenProviderBase)
+        provider.get_access_token = mocker.AsyncMock(return_value="connector-token")
+        connections = mocker.Mock(spec=Connections)
+        connections.get_token_provider.return_value = provider
+        return connections
+
+    @staticmethod
+    def _validator():
+        return OutboundHostValidator(
+            hosts=["127.0.0.1"],
+            enabled=True,
+            include_default_microsoft_hosts=False,
+            allow_private_network_addresses=True,
+            allow_http_for_loopback=True,
+        )
+
+    async def _create_client(
+        self, mocker, factory, kind, endpoint, use_anonymous=False
+    ):
+        identity = ClaimsIdentity({"aud": "agent-id"})
+        context = mocker.Mock(spec=TurnContext)
+        context.identity = identity
+        context.activity = Activity(
+            type="message",
+            channel_id="msteams",
+            recipient=ChannelAccount(
+                id="agent-id",
+                role=RoleTypes.connector_user if kind == "mcs" else RoleTypes.agent,
+            ),
+        )
+        if kind == "token":
+            return await factory.create_user_token_client(
+                context, identity, use_anonymous=use_anonymous
+            )
+        return await factory.create_connector_client(
+            context,
+            identity,
+            endpoint,
+            "connector-audience",
+            use_anonymous=use_anonymous,
+        )
+
+    @staticmethod
+    async def _send(client, kind):
+        if kind == "token":
+            return await client.get_user_token("user-id", "oauth", "msteams")
+        return await client.conversations.send_to_conversation(
+            "conversation-id", Activity(type="message", text="outbound message")
+        )
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("use_anonymous", [False, True])
+    async def test_real_clients_send_to_correct_endpoint_and_manage_shared_session(
+        self, mocker, connections, kind, use_anonymous
+    ):
+        requests = []
+
+        async def handler(request):
+            payload = await request.json() if request.method == "POST" else None
+            requests.append(
+                (request.path, request.headers.get("Authorization"), payload)
+            )
+            return web.json_response({"id": "sent-id", "token": "user-token"})
+
+        app = web.Application()
+        app.router.add_route("*", "/{path:.*}", handler)
+        async with TestServer(app, host="127.0.0.1") as server:
+            endpoint = str(server.make_url("/callback" if kind == "mcs" else "/"))
+            factory = RestChannelServiceClientFactory(
+                connections,
+                token_service_endpoint=str(server.make_url("/")),
+                validator=self._validator(),
+            )
+            client = await self._create_client(
+                mocker, factory, kind, endpoint, use_anonymous
+            )
+            session = client._client
+            try:
+                children = (
+                    [client.agent_sign_in, client.user_token]
+                    if kind == "token"
+                    else [client.conversations, client.attachments]
+                )
+                for child in children:
+                    await child.close()
+                assert not session.closed
+
+                result = await self._send(client, kind)
+                assert (result.token if kind == "token" else result.id) == (
+                    "user-token" if kind == "token" else "sent-id"
+                )
+                expected_path = {
+                    "connector": "/v3/conversations/conversation-id/activities",
+                    "mcs": "/callback",
+                    "token": "/api/usertoken/GetToken",
+                }[kind]
+                assert len(requests) == 1
+                path, authorization, payload = requests[0]
+                assert path == expected_path
+                assert authorization == (
+                    None if use_anonymous or kind == "mcs" else "Bearer connector-token"
+                )
+                if kind != "token":
+                    assert payload["text"] == "outbound message"
+            finally:
+                await client.close()
+            assert session.closed
+            if use_anonymous:
+                connections.get_token_provider.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_disallowed_destination_is_rejected_before_server_receives_request(
+        self, mocker, connections, kind
+    ):
+        handler = mocker.AsyncMock(return_value=web.json_response({"id": "unexpected"}))
+        app = web.Application()
+        app.router.add_route("*", "/{path:.*}", handler)
+        validator = OutboundHostValidator(
+            hosts=["allowed.example"], include_default_microsoft_hosts=False
+        )
+        async with TestServer(app, host="127.0.0.1") as server:
+            endpoint = str(server.make_url("/"))
+            factory = RestChannelServiceClientFactory(
+                connections, token_service_endpoint=endpoint, validator=validator
+            )
+            async with await self._create_client(
+                mocker, factory, kind, endpoint
+            ) as client:
+                with pytest.raises(_SSRFError, match="URL is not allowed"):
+                    await self._send(client, kind)
+
+            handler.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    async def test_redirect_to_disallowed_host_never_reaches_target(
+        self, mocker, connections, kind
+    ):
+        paths = []
+        target = None
+
+        async def handler(request):
+            await request.read()
+            paths.append(request.path)
+            if request.path == "/redirect-target":
+                return web.json_response({"id": "unexpected", "token": "unexpected"})
+            raise web.HTTPTemporaryRedirect(location=target)
+
+        app = web.Application()
+        app.router.add_route("*", "/{path:.*}", handler)
+        async with TestServer(app, host="127.0.0.1") as server:
+            target = str(server.make_url("/redirect-target").with_host("localhost"))
+            endpoint = str(server.make_url("/"))
+            factory = RestChannelServiceClientFactory(
+                connections,
+                token_service_endpoint=endpoint,
+                validator=self._validator(),
+            )
+            async with await self._create_client(
+                mocker, factory, kind, endpoint
+            ) as client:
+                with pytest.raises(_SSRFError, match="URL is not allowed"):
+                    await self._send(client, kind)
+
+            assert len(paths) == 1
+            assert "/redirect-target" not in paths
+
+    @pytest.mark.asyncio
+    async def test_allowed_hostname_resolving_to_loopback_is_rejected(
+        self, mocker, connections, kind
+    ):
+        resolver = mocker.AsyncMock(
+            return_value=[
+                {
+                    "hostname": "allowed.example",
+                    "host": "127.0.0.1",
+                    "port": 443,
+                    "family": socket.AF_INET,
+                    "proto": 0,
+                    "flags": 0,
+                }
+            ]
+        )
+        mocker.patch.object(TCPConnector, "_resolve_host", resolver)
+        validator = OutboundHostValidator(
+            hosts=["allowed.example"], include_default_microsoft_hosts=False
+        )
+        endpoint = "https://allowed.example/"
+        factory = RestChannelServiceClientFactory(
+            connections, token_service_endpoint=endpoint, validator=validator
+        )
+        async with await self._create_client(mocker, factory, kind, endpoint) as client:
+            with pytest.raises(_SSRFError, match="127.0.0.1"):
+                await self._send(client, kind)
+
+        resolver.assert_awaited_once()
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("callback_fails", [False, True])
+    async def test_proactive_turn_uses_adapter_policy_and_closes_real_clients(
+        self, connections, callback_fails
+    ):
+        requests = []
+        clients = []
+
+        async def handler(request):
+            await request.read()
+            requests.append((request.path, request.headers.get("Authorization")))
+            return web.json_response({"id": "sent-id", "token": "user-token"})
+
+        async def callback(context):
+            connector = context.services.get(ConnectorClientBase)
+            tokens = context.services.get(UserTokenClientBase)
+            clients.extend([connector, tokens])
+            token = await tokens.get_user_token("user-id", "oauth", "msteams")
+            assert token.token == "user-token"
+            sent = await context.send_activity("proactive message")
+            assert sent.id == "sent-id"
+            if callback_fails:
+                raise RuntimeError("callback failed")
+
+        app = web.Application()
+        app.router.add_route("*", "/{path:.*}", handler)
+        async with TestServer(app, host="127.0.0.1") as server:
+            endpoint = str(server.make_url("/"))
+            adapter = HttpAdapterBase(
+                connection_manager=connections,
+                channel_service_client_factory_options={
+                    "token_service_endpoint": endpoint
+                },
+                host_validator=self._validator(),
+            )
+            adapter.on_turn_error = None
+            activity = Activity(
+                type="event",
+                channel_id="msteams",
+                service_url=endpoint,
+                conversation={"id": "conversation-id"},
+                from_property=ChannelAccount(id="user-id"),
+                recipient=ChannelAccount(id="agent-id"),
+            )
+            if callback_fails:
+                with pytest.raises(RuntimeError, match="callback failed"):
+                    await adapter.continue_conversation("agent-id", activity, callback)
+            else:
+                await adapter.continue_conversation("agent-id", activity, callback)
+
+            assert requests == [
+                ("/api/usertoken/GetToken", "Bearer connector-token"),
+                (
+                    "/v3/conversations/conversation-id/activities",
+                    "Bearer connector-token",
+                ),
+            ]
+            assert len(clients) == 2
+            assert all(client._client.closed for client in clients)
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("redirect_client", ["connector", "token"])
+    async def test_adapter_policy_blocks_redirects_and_cleans_up_proactive_clients(
+        self, connections, redirect_client
+    ):
+        requests = []
+        clients = []
+        target = None
+
+        async def handler(request):
+            await request.read()
+            requests.append(request.path)
+            if request.path == "/redirect-target":
+                return web.json_response({"id": "unexpected", "token": "unexpected"})
+            if redirect_client == "token" or request.path != "/api/usertoken/GetToken":
+                raise web.HTTPTemporaryRedirect(location=target)
+            return web.json_response({"token": "user-token"})
+
+        async def callback(context):
+            connector = context.services.get(ConnectorClientBase)
+            tokens = context.services.get(UserTokenClientBase)
+            clients.extend([connector, tokens])
+            await tokens.get_user_token("user-id", "oauth", "msteams")
+            await context.send_activity("must not reach redirect target")
+
+        app = web.Application()
+        app.router.add_route("*", "/{path:.*}", handler)
+        async with TestServer(app, host="127.0.0.1") as server:
+            target = str(server.make_url("/redirect-target").with_host("localhost"))
+            endpoint = str(server.make_url("/"))
+            adapter = HttpAdapterBase(
+                connection_manager=connections,
+                channel_service_client_factory_options={
+                    "token_service_endpoint": endpoint
+                },
+                host_validator=self._validator(),
+            )
+            adapter.on_turn_error = None
+            activity = Activity(
+                type="event",
+                channel_id="msteams",
+                service_url=endpoint,
+                conversation={"id": "conversation-id"},
+                from_property=ChannelAccount(id="user-id"),
+                recipient=ChannelAccount(id="agent-id"),
+            )
+            with pytest.raises(_SSRFError, match="URL is not allowed"):
+                await adapter.continue_conversation("agent-id", activity, callback)
+
+            expected = ["/api/usertoken/GetToken"]
+            if redirect_client == "connector":
+                expected.append("/v3/conversations/conversation-id/activities")
+            assert requests == expected
+            assert len(clients) == 2
+            assert all(client._client.closed for client in clients)

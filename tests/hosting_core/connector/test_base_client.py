@@ -9,6 +9,7 @@ from typing import cast
 
 import pytest
 from aiohttp import ClientSession
+from yarl import URL
 
 from microsoft_agents.hosting.core.connector.client._base_client import (
     _BaseClient,
@@ -100,12 +101,85 @@ class TestClientSessionWrapper:
 
 
 class TestBaseClient:
-    def test_wrapped_client_returns_header_propagating_wrapper(self):
-        fake_session = _FakeSession()
-        client = _BaseClient(cast(ClientSession, fake_session))
+    def test_wrapped_client_returns_header_propagating_wrapper(self, mocker):
+        session = mocker.Mock(spec=ClientSession)
+        session.get.return_value = "get-result"
+        client = _BaseClient(session, owns_client=False)
         HeaderPropagationContext.register(_HeaderProvider({"X-Propagated": "value"}))
 
-        result = getattr(client, "_wrapped_client")().get("path")
+        result = client._wrapped_client().get("path")
 
         assert result == "get-result"
-        assert fake_session.calls[0][2]["headers"] == {"X-Propagated": "value"}
+        session.get.assert_called_once_with("path", headers={"X-Propagated": "value"})
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("source", ["supplied", "default", "factory"])
+    @pytest.mark.parametrize("owns_client", [False, True])
+    async def test_context_exit_closes_only_owned_sessions(
+        self, mocker, source, owns_client
+    ):
+        factory = mocker.Mock(side_effect=lambda args=None: ClientSession())
+        supplied = ClientSession() if source == "supplied" else None
+        argument = factory if source == "factory" else supplied
+        client = _BaseClient(argument, owns_client=owns_client)
+        try:
+            with pytest.raises(RuntimeError, match="turn failed"):
+                async with client:
+                    assert not client._client.closed
+                    raise RuntimeError("turn failed")
+
+            assert client._client.closed is (source != "supplied" or owns_client)
+            if source == "factory":
+                factory.assert_called_once_with(None)
+        finally:
+            await client._client.close()
+
+    @pytest.mark.asyncio
+    async def test_create_session_passes_endpoint_and_merges_required_headers(
+        self, mocker
+    ):
+        factory = mocker.Mock(side_effect=lambda args: ClientSession(**args))
+        arguments = {
+            "base_url": "https://example.test/api/",
+            "headers": {"X-Custom": "retained", "Accept": "text/plain"},
+        }
+        session = _BaseClient._create_session(
+            factory,
+            arguments,
+            ensure_headers={"Accept": "application/json"},
+        )
+        try:
+            assert str(session._base_url.join(URL("resource"))) == (
+                "https://example.test/api/resource"
+            )
+            assert session.headers["X-Custom"] == "retained"
+            assert session.headers["Accept"] == "application/json"
+            assert arguments["headers"]["Accept"] == "text/plain"
+            factory.assert_called_once_with(arguments)
+        finally:
+            await session.close()
+
+    @pytest.mark.asyncio
+    async def test_create_session_reuses_supplied_session_without_reconfiguring_base_url(
+        self,
+    ):
+        async with ClientSession(base_url="https://existing.example/") as session:
+            result = _BaseClient._create_session(
+                session,
+                {"base_url": "https://ignored.example/"},
+                ensure_headers={"X-Required": "value"},
+            )
+
+            assert result is session
+            assert str(result._base_url) == "https://existing.example/"
+            assert result.headers["X-Required"] == "value"
+
+    def test_factory_error_propagates_without_falling_back_to_another_session(
+        self, mocker
+    ):
+        factory = mocker.Mock(side_effect=ValueError("unsupported session options"))
+
+        with pytest.raises(ValueError, match="unsupported session options"):
+            _BaseClient(factory)
+
+        factory.assert_called_once_with(None)

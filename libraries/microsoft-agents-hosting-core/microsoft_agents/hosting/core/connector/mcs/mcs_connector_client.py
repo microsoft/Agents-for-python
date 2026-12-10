@@ -15,6 +15,7 @@ from ..conversations_base import ConversationsBase
 from ..client._base_client import _BaseClient
 from .._utils import _handle_request_error
 from ..get_product_info import get_product_info
+from ..client._factory import _ClientSessionFactory
 
 logger = logging.getLogger(__name__)
 
@@ -27,7 +28,13 @@ class MCSConversations(ConversationsBase, _BaseClient):
     """
 
     def __init__(self, client: ClientSession, endpoint: str):
-        _BaseClient.__init__(self, client)
+        """
+        Initialize operations with a borrowed session and absolute callback URL.
+
+        :param client: Session shared with the owning MCS connector client.
+        :param endpoint: Callback URL for sending and replying to activities.
+        """
+        _BaseClient.__init__(self, client, owns_client=False)
         self._endpoint = endpoint
 
     async def send_to_conversation(
@@ -176,12 +183,16 @@ class MCSConversations(ConversationsBase, _BaseClient):
         )
 
 
-class MCSAttachments(AttachmentsBase):
+class MCSAttachments(_BaseClient, AttachmentsBase):
     """
     Attachments implementation for Microsoft Copilot Studio Connector.
 
     Attachments operations are not supported.
     """
+
+    def __init__(self, client: ClientSession):
+        """Borrow the connector's session for the unsupported attachment interface."""
+        _BaseClient.__init__(self, client, owns_client=False)
 
     async def get_attachment_info(self, attachment_id: str, **kwargs) -> dict:
         """Not supported for MCS Connector."""
@@ -204,7 +215,7 @@ class MCSAttachments(AttachmentsBase):
         )
 
 
-class MCSConnectorClient(ConnectorClientBase):
+class MCSConnectorClient(_BaseClient, ConnectorClientBase):
     """
     Connector client suited for communicating with Microsoft Copilot Studio
     via a Power Apps Connector request.
@@ -213,18 +224,24 @@ class MCSConnectorClient(ConnectorClientBase):
     All other operations will raise NotImplementedError.
     """
 
-    def __init__(self, endpoint: str, client: Optional[ClientSession] = None):
+    def __init__(
+        self, endpoint: str, client: ClientSession | _ClientSessionFactory | None = None
+    ):
         """
         Initialize the MCS Connector Client.
 
+        The client owns the resolved session and closes it on close or async
+        context-manager exit, including when a session is supplied by the caller.
+
         :param endpoint: The endpoint URL for the MCS connector.
-        :param client: Optional aiohttp ClientSession. If not provided, one will be created.
+        :param client: Existing session, factory, or None to create a default
+            session. Requests use the absolute endpoint, so no base URL is needed.
         """
         if not endpoint:
             raise ValueError("endpoint is required")
 
         self._endpoint = endpoint
-        self._client = client or ClientSession()
+        _BaseClient.__init__(self, client)
         headers = {
             "Accept": "application/json",
             "Content-Type": "application/json",
@@ -233,7 +250,7 @@ class MCSConnectorClient(ConnectorClientBase):
         self._client.headers.update(headers)
 
         self._conversations = MCSConversations(self._client, self._endpoint)
-        self._attachments = MCSAttachments()
+        self._attachments = MCSAttachments(self._client)
 
     @property
     def base_uri(self) -> str:
@@ -249,16 +266,3 @@ class MCSConnectorClient(ConnectorClientBase):
     def conversations(self) -> ConversationsBase:
         """Get the conversations operations."""
         return self._conversations
-
-    async def close(self):
-        """Close the client session."""
-        if self._client:
-            await self._client.close()
-
-    async def __aenter__(self):
-        """Async context manager entry."""
-        return self
-
-    async def __aexit__(self, exc_type, exc_val, exc_tb):
-        """Async context manager exit."""
-        await self.close()
