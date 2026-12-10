@@ -15,8 +15,10 @@ from microsoft_agents.activity import (
     ConversationAccount,
 )
 from microsoft_agents.hosting.core import TurnContext
-from microsoft_agents.hosting.core.app.attachment_downloader import AttachmentDownloader
-from microsoft_agents.hosting.core.app.m365_attachment_downloader import (
+from microsoft_agents.hosting.core.app._input.attachment_downloader import (
+    AttachmentDownloader,
+)
+from microsoft_agents.hosting.core.app._input.m365_attachment_downloader import (
     M365AttachmentDownloader,
 )
 from microsoft_agents.hosting.core.security import OutboundHostValidator, _SSRFError
@@ -82,7 +84,7 @@ class _FakeSession:
 
 def _patch_client_session(monkeypatch, session: _FakeSession) -> None:
     monkeypatch.setattr(
-        "microsoft_agents.hosting.core.app.attachment_downloader.aiohttp.ClientSession",
+        "microsoft_agents.hosting.core.app._input._utils.aiohttp.ClientSession",
         lambda **kwargs: session,
     )
 

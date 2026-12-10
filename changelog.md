@@ -10,6 +10,11 @@
 
 - **Proactive Validation**: Proactive delivery now requires an authenticated identity with an incoming audience (`aud` or `appid`) and complete continuation references. Invalid requests are rejected before creating clients or running callbacks.
 
+## Bug Fixes
+
+- **M365 Attachment Credentials**: Download pre-authorized HTTPS `content.downloadUrl` attachments without resolving credentials or sending a bearer token. Authenticated `content_url` downloads acquire a token lazily and reuse it within the batch; anonymous and inline attachments no longer require an identity or token provider.
+- **Empty Attachments**: Fixed `M365AttachmentDownloader` raising an error when the activity omits its attachments.
+
 # Microsoft 365 Agents SDK for Python - Release Notes v1.10.0
 
 **Release Date:** 2026-11-19

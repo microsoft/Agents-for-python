@@ -2,13 +2,15 @@
 # Licensed under the MIT License.
 
 import pytest
+from aiohttp import TCPConnector
+from yarl import URL
 
 from microsoft_agents.activity import Attachment, Channels
 from microsoft_agents.hosting.core import OutboundHostValidator
-from microsoft_agents.hosting.core.app.attachment_downloader import (
+from microsoft_agents.hosting.core.app._input.attachment_downloader import (
     AttachmentDownloader,
 )
-from microsoft_agents.hosting.core.app.m365_attachment_downloader import (
+from microsoft_agents.hosting.core.app._input.m365_attachment_downloader import (
     M365AttachmentDownloader,
 )
 from microsoft_agents.hosting.testing import AgentClient, AgentEnvironment
@@ -23,19 +25,22 @@ class TestM365AttachmentDownloader:
         self,
         agent_client: AgentClient,
         agent_environment: AgentEnvironment,
-        download_server: DownloadServer,
+        https_download_server: DownloadServer,
     ):
         original_content_url = "https://attachments.example/document.txt"
         attachment = Attachment(
             content_type="text/plain",
             content_url=original_content_url,
             content={
-                "downloadUrl": download_server.url("/files/document.txt"),
+                "downloadUrl": https_download_server.url("/files/document.txt"),
             },
             name="document.txt",
         )
         downloader = M365AttachmentDownloader(
             connections=agent_environment.connections,
+            client_session_kwargs={
+                "connector": TCPConnector(ssl=https_download_server.client_ssl_context),
+            },
         )
 
         files = await download_attachments(
@@ -54,7 +59,7 @@ class TestM365AttachmentDownloader:
                 "filename": "document.txt",
             }
         ]
-        assert download_server.requested_paths == ["/files/document.txt"]
+        assert https_download_server.requested_paths == ["/files/document.txt"]
 
     async def test_filters_html_attachments_without_downloading_them(
         self,
@@ -89,23 +94,26 @@ class TestM365AttachmentDownloader:
         self,
         agent_client: AgentClient,
         agent_environment: AgentEnvironment,
-        download_server: DownloadServer,
+        https_download_server: DownloadServer,
+        mocker,
     ):
         attachment = Attachment(
             content_type="text/plain",
             content_url="https://attachments.example/document.txt",
             content={
-                "downloadUrl": download_server.url("/files/document.txt"),
+                "downloadUrl": https_download_server.url("/files/document.txt"),
             },
             name="document.txt",
         )
+        validator = OutboundHostValidator(
+            enabled=True,
+            hosts=["allowed.example"],
+            include_default_microsoft_hosts=False,
+        )
+        is_allowed = mocker.spy(validator, "is_allowed")
         downloader = M365AttachmentDownloader(
             connections=agent_environment.connections,
-            host_validator=OutboundHostValidator(
-                enabled=True,
-                hosts=["allowed.example"],
-                include_default_microsoft_hosts=False,
-            ),
+            host_validator=validator,
         )
 
         files = await download_attachments(
@@ -117,24 +125,30 @@ class TestM365AttachmentDownloader:
         )
 
         assert files == []
-        assert download_server.requested_paths == []
+        is_allowed.assert_called_once_with(
+            URL(https_download_server.url("/files/document.txt"))
+        )
+        assert https_download_server.requested_paths == []
 
     async def test_normalizes_downloaded_image_content_type_to_png(
         self,
         agent_client: AgentClient,
         agent_environment: AgentEnvironment,
-        download_server: DownloadServer,
+        https_download_server: DownloadServer,
     ):
         attachment = Attachment(
             content_type="image/jpeg",
             content_url="https://attachments.example/photo.jpg",
             content={
-                "downloadUrl": download_server.url("/files/photo.jpg"),
+                "downloadUrl": https_download_server.url("/files/photo.jpg"),
             },
             name="photo.jpg",
         )
         downloader = M365AttachmentDownloader(
             connections=agent_environment.connections,
+            client_session_kwargs={
+                "connector": TCPConnector(ssl=https_download_server.client_ssl_context),
+            },
         )
 
         files = await download_attachments(
@@ -146,7 +160,7 @@ class TestM365AttachmentDownloader:
         )
 
         assert files[0]["content_type"] == "image/png"
-        assert download_server.requested_paths == ["/files/photo.jpg"]
+        assert https_download_server.requested_paths == ["/files/photo.jpg"]
 
     async def test_falls_back_to_attachment_content_url(
         self,
@@ -181,18 +195,21 @@ class TestM365AttachmentDownloader:
         self,
         agent_client: AgentClient,
         agent_environment: AgentEnvironment,
-        download_server: DownloadServer,
+        https_download_server: DownloadServer,
     ):
         attachment = Attachment(
             content_type="text/plain",
             content_url="https://attachments.example/document.txt",
             content={
-                "downloadUrl": download_server.url("/files/document.txt"),
+                "downloadUrl": https_download_server.url("/files/document.txt"),
             },
             name="document.txt",
         )
         downloader = M365AttachmentDownloader(
             connections=agent_environment.connections,
+            client_session_kwargs={
+                "connector": TCPConnector(ssl=https_download_server.client_ssl_context),
+            },
         )
 
         files = await download_attachments(
@@ -204,7 +221,7 @@ class TestM365AttachmentDownloader:
         )
 
         assert len(files) == 1
-        assert download_server.requested_paths == ["/files/document.txt"]
+        assert https_download_server.requested_paths == ["/files/document.txt"]
 
     async def test_ignores_attachments_from_non_m365_channel(
         self,
@@ -239,13 +256,13 @@ class TestM365AttachmentDownloader:
         self,
         agent_client: AgentClient,
         agent_environment: AgentEnvironment,
-        download_server: DownloadServer,
+        https_download_server: DownloadServer,
     ):
         attachment = Attachment(
             content_type="text/plain",
             content_url="https://attachments.example/document.txt",
             content={
-                "downloadUrl": download_server.url("/files/document.txt"),
+                "downloadUrl": https_download_server.url("/files/document.txt"),
             },
             name="document.txt",
         )
@@ -253,6 +270,11 @@ class TestM365AttachmentDownloader:
             AttachmentDownloader(),
             M365AttachmentDownloader(
                 connections=agent_environment.connections,
+                client_session_kwargs={
+                    "connector": TCPConnector(
+                        ssl=https_download_server.client_ssl_context
+                    ),
+                },
             ),
         ]
 
@@ -266,4 +288,4 @@ class TestM365AttachmentDownloader:
 
         assert len(files) == 1
         assert files[0]["filename"] == "document.txt"
-        assert download_server.requested_paths == ["/files/document.txt"]
+        assert https_download_server.requested_paths == ["/files/document.txt"]

@@ -5,7 +5,7 @@ import json
 
 from microsoft_agents.activity import Activity, ActivityTypes, Attachment
 from microsoft_agents.hosting.core import TurnContext, TurnState
-from microsoft_agents.hosting.core.app.input_file import InputFileDownloader
+from microsoft_agents.hosting.core.app._input.input_file import InputFileDownloader
 from microsoft_agents.hosting.testing import (
     AgentClient,
     AgentEnvironment,

@@ -27,10 +27,10 @@ from microsoft_agents.hosting.core import (
     MessageFactory,
     ConnectorClientBase,
 )
-from microsoft_agents.hosting.core.app.attachment_downloader import (
+from microsoft_agents.hosting.core.app._input.attachment_downloader import (
     AttachmentDownloader,
 )
-from microsoft_agents.hosting.core.app.m365_attachment_downloader import (
+from microsoft_agents.hosting.core.app._input.m365_attachment_downloader import (
     M365AttachmentDownloader,
 )
 from microsoft_agents.activity import load_configuration_from_env
