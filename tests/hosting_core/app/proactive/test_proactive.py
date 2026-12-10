@@ -6,6 +6,9 @@ Licensed under the MIT License.
 import pytest
 from unittest.mock import AsyncMock, MagicMock, patch
 
+from aiohttp import web
+from aiohttp.test_utils import TestServer
+
 from microsoft_agents.activity import (
     Activity,
     ActivityTypes,
@@ -18,6 +21,8 @@ from microsoft_agents.activity import (
 from microsoft_agents.hosting.core import (
     ChannelServiceAdapter,
     ChannelServiceClientFactoryBase,
+    Connections,
+    HttpAdapterBase,
     MemoryStorage,
     OutboundHostValidator,
 )
@@ -40,8 +45,6 @@ def _make_reference(
     service_url="https://smba.trafficmanager.net/teams/",
     channel_id="msteams",
 ):
-    # bot and user must be present: get_continuation_activity() passes them directly
-    # to Activity(recipient=..., from_property=...) which rejects explicit None values.
     return ConversationReference(
         conversation=ConversationAccount(id=conversation_id),
         service_url=service_url,
@@ -609,7 +612,7 @@ class TestProactiveAdapterValidation:
         [
             ("host", RuntimeError, "service URL host is not allowed"),
             ("http", RuntimeError, "service URL host is not allowed"),
-            ("user", ValueError, "User ID"),
+            ("agent", ValueError, "Agent ID"),
             ("audience", ValueError, "aud claim is required"),
         ],
     )
@@ -631,8 +634,8 @@ class TestProactiveAdapterValidation:
             reference.service_url = "https://excluded.example/"
         elif invalid == "http":
             reference.service_url = "http://allowed.example/"
-        elif invalid == "user":
-            reference.user = ChannelAccount()
+        elif invalid == "agent":
+            reference.agent = ChannelAccount()
         else:
             claims = {"tid": "tenant"}
         conversation = Conversation(claims=claims, conversation_reference=reference)
@@ -654,3 +657,82 @@ class TestProactiveAdapterValidation:
         factory.create_user_token_client.assert_not_awaited()
         factory.create_connector_client.assert_not_awaited()
         handler.assert_not_awaited()
+
+    @pytest.mark.integration
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("is_group", [False, True])
+    @pytest.mark.parametrize("stored", [False, True])
+    async def test_create_then_send_without_user_id(
+        self, mocker, proactive, is_group, stored
+    ):
+        requests = []
+
+        async def handler(request):
+            payload = await request.json()
+            requests.append((request.path, payload))
+            if request.path == "/v3/conversations":
+                return web.json_response(
+                    {"id": "created-id", "activityId": "created-activity"}
+                )
+            return web.json_response({"id": "sent-id"})
+
+        app = web.Application()
+        app.router.add_post("/v3/conversations", handler)
+        app.router.add_post(
+            "/v3/conversations/created-id/activities/{activity_id}", handler
+        )
+        provider = mocker.Mock()
+        provider.get_access_token = mocker.AsyncMock(return_value="connector-token")
+        connections = mocker.Mock(spec=Connections)
+        connections.get_token_provider.return_value = provider
+
+        async with TestServer(app, host="127.0.0.1") as server:
+            endpoint = str(server.make_url("/"))
+            adapter = HttpAdapterBase(
+                connection_manager=connections,
+                channel_service_client_factory_options={
+                    "token_service_endpoint": endpoint
+                },
+                host_validator=OutboundHostValidator(
+                    enabled=True,
+                    hosts=["127.0.0.1"],
+                    include_default_microsoft_hosts=False,
+                    allow_private_network_addresses=True,
+                    allow_http_for_loopback=True,
+                ),
+            )
+            adapter.on_turn_error = None
+            conversation = await proactive.create_conversation(
+                adapter,
+                CreateConversationOptions(
+                    identity=ClaimsIdentity({"aud": "app-id"}),
+                    channel_id="msteams",
+                    service_url=endpoint,
+                    parameters=ConversationParameters(
+                        agent=ChannelAccount(id="app-id"),
+                        members=[ChannelAccount(id="member-id")],
+                        is_group=is_group,
+                    ),
+                    store_conversation=stored,
+                ),
+            )
+            reference = conversation.conversation_reference
+            assert reference.user is None or not reference.user.id
+            target = reference.conversation.id if stored else conversation
+
+            result = await proactive.send_activity(
+                adapter, target, Activity(type="message", text="notification")
+            )
+
+        assert result.id == "sent-id"
+        assert [path for path, _ in requests] == [
+            "/v3/conversations",
+            (
+                "/v3/conversations/created-id/activities/"
+                f"{requests[1][1]['replyToId']}"
+            ),
+        ]
+        assert requests[0][1]["isGroup"] is is_group
+        assert requests[0][1]["members"] == [{"id": "member-id"}]
+        assert requests[1][1]["conversation"]["id"] == "created-id"
+        assert requests[1][1]["text"] == "notification"

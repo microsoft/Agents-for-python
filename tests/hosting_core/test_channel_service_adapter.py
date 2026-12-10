@@ -643,8 +643,6 @@ class TestChannelServiceAdapterValidation:
             ("channel_id", None, "Channel ID"),
             ("agent", None, "Agent ID"),
             ("agent", ChannelAccount(), "Agent ID"),
-            ("user", None, "User ID"),
-            ("user", ChannelAccount(), "User ID"),
             ("service_url", None, "Service URL"),
             ("service_url", "", "Service URL"),
             ("conversation", None, "Conversation ID"),
@@ -668,6 +666,16 @@ class TestChannelServiceAdapterValidation:
         self, adapter, reference, validate_conversation
     ):
         adapter._validate_conversation_reference(reference, validate_conversation)
+
+    @pytest.mark.parametrize("user", [None, ChannelAccount()])
+    def test_validate_conversation_accepts_reference_without_user_id(
+        self, adapter, reference, user
+    ):
+        reference = reference.model_copy(update={"user": user})
+
+        adapter._validate_conversation(
+            ClaimsIdentity({"aud": "agent_app_id"}), reference
+        )
 
     def test_validate_conversation_reference_can_skip_conversation_check(
         self, adapter, reference
