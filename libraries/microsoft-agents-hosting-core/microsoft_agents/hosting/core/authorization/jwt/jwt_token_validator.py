@@ -167,6 +167,7 @@ class JwtTokenValidator:
             options={"verify_aud": False},
         )
 
+        iss = decoded_token.get(AuthenticationConstants.ISSUER_CLAIM)
         aud = decoded_token.get(AuthenticationConstants.AUDIENCE_CLAIM, "")
         if not self._config.validate_audience(aud):
             logger.warning("JWT audience not accepted.")
@@ -189,14 +190,13 @@ class JwtTokenValidator:
         # than failing closed.
         if matched_config.validate_issuer:
             _validate_issuer(
-                decoded_token.get(AuthenticationConstants.ISSUER_CLAIM), matched_config
+                iss, matched_config
             )
         _validate_tenant_binding(
-            decoded_token.get(AuthenticationConstants.ISSUER_CLAIM),
-            decoded_token.get(AuthenticationConstants.TENANT_ID_CLAIM),
+            iss, decoded_token.get(AuthenticationConstants.TENANT_ID_CLAIM),
         )
 
-        if decoded_token.get(AuthenticationConstants.ISSUER_CLAIM) not in (
+        if iss not in (
             AuthenticationConstants.AGENTS_SDK_TOKEN_ISSUER,
             AuthenticationConstants.GOV_AGENTS_SDK_TOKEN_ISSUER,
         ):
@@ -209,6 +209,9 @@ class JwtTokenValidator:
             if self._config.allowed_callers:
                 if not caller:
                     logger.warning("JWT caller not specified.")
+                    raise ValueError("Invalid audience.")
+                if not isinstance(caller, str):
+                    logger.warning("JWT caller is not a string.")
                     raise ValueError("Invalid audience.")
 
                 if caller.lower() not in self._config.allowed_callers:

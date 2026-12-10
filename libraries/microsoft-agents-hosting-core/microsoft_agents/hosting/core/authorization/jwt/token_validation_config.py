@@ -5,6 +5,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from typing import Any
+from collections.abc import Collection
 
 from microsoft_agents.activity.config import (
     Configuration,
@@ -69,7 +70,11 @@ class TokenValidationConfig(_Configurable):
     anonymous_allowed: bool = False
     default_jwt_settings: JwtConnectionSettings | None = None
     connections: dict[str, JwtConnectionSettings] = field(default_factory=dict)
-    allowed_callers: list[str] = field(default_factory=list)
+    allowed_callers: frozenset[str] = field(default_factory=frozenset)
+
+    def __post_init__(self):
+        callers = frozenset(caller.lower() for caller in self.allowed_callers)
+        object.__setattr__(self, "allowed_callers", frozenset() if "*" in callers else callers)
 
     @classmethod
     def _from_config(cls, configuration: Configuration) -> TokenValidationConfig:
@@ -121,16 +126,11 @@ class TokenValidationConfig(_Configurable):
         elif not isinstance(allowed_callers, list):
             raise ValueError("Invalid type for allowed_callers; expected str or list.")
 
-        for i, caller in enumerate(allowed_callers):
-            if caller == "*":
-                allowed_callers = []
-                break
-            else:
-                if not isinstance(caller, str):
-                    raise ValueError(
-                        "Invalid type for allowed_callers; expected list of strings."
-                    )
-                allowed_callers[i] = caller.lower()
+        for caller in allowed_callers:
+            if not isinstance(caller, str):
+                raise ValueError(
+                    "Invalid type for allowed_callers; expected list of strings."
+                )
 
         return cls(
             tenant_id=tenant_id,
@@ -138,7 +138,7 @@ class TokenValidationConfig(_Configurable):
             connections=connections,
             default_jwt_settings=default_jwt_settings,
             anonymous_allowed=anonymous_allowed or False,
-            allowed_callers=allowed_callers,
+            allowed_callers=frozenset(allowed_callers),
         )
 
     def validate_audience(self, aud: Any) -> bool:
