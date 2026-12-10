@@ -123,9 +123,9 @@ class TokenValidationConfig(_Configurable):
         if default_jwt_settings is not None and anonymous_allowed is None:
             anonymous_allowed = default_jwt_settings.anonymous_allowed
 
-        allowed_callers = (
-            token_validation.get(legpath("allowed_callers"), default=[]) or []
-        )
+        allowed_callers = token_validation.get(legpath("allowed_callers"), default=[])
+        if allowed_callers is None or allowed_callers == "":
+            allowed_callers = []
         if isinstance(allowed_callers, str):
             if allowed_callers == "*":
                 allowed_callers = []
