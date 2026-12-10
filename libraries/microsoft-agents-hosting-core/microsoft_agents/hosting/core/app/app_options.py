@@ -20,7 +20,7 @@ from microsoft_agents.hosting.core.storage import Storage
 
 # from .auth import AuthOptions
 from .typing_indicator import TypingOptions
-from .input_file import InputFileDownloader
+from ._input.input_file import InputFileDownloader
 from ..channel_service_adapter import ChannelServiceAdapter
 
 from .state.turn_state import TurnState

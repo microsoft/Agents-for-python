@@ -8,7 +8,7 @@ from __future__ import annotations
 from .agent_application import AgentApplication
 from .app_error import ApplicationError
 from .app_options import ApplicationOptions
-from .input_file import InputFile, InputFileDownloader
+from ._input import InputFile, InputFileDownloader, AttachmentDownloader, M365AttachmentDownloader
 from .query import Query
 from ._routes import _RouteList, _Route, RouteRank
 from .typing_indicator import TypingChannelStrategy, TypingIndicator, TypingOptions
@@ -62,6 +62,8 @@ __all__ = [
     "AuthHandlerConfig",
     "AuthorizationConfig",
     "AgenticUserAuthorization",
+    "AttachmentDownloader",
+    "M365AttachmentDownloader",
     # Proactive
     "AuthHandler",
     "Conversation",

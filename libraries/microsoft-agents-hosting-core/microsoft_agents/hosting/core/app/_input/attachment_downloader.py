@@ -18,9 +18,14 @@ from microsoft_agents.hosting.core.security import (
     OutboundHostValidator,
     _SSRFError,
 )
+from microsoft_agents.hosting.core.connector.client._base_client import _BaseClient
 
 from .input_file import InputFileDownloader, InputFile
-from ._utils import _parse_content_type, _basic_url_check
+from ._utils import (
+    _basic_url_check,
+    _create_client,
+    _parse_content_type,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -62,16 +67,7 @@ class AttachmentDownloader(InputFileDownloader):
         if not context.activity.attachments:
             return []
 
-        client_factory: Callable[[], aiohttp.ClientSession]
-        if self._host_validator is not None:
-            host_validator = self._host_validator  # to capture in lambda
-            client_factory = lambda: host_validator.client(self._client_session_kwargs)
-        else:
-            client_factory = lambda: aiohttp.ClientSession(
-                **self._client_session_kwargs
-            )
-
-        async with client_factory() as client:
+        async with _create_client(self._host_validator, self._client_session_kwargs) as client:
             files: list[InputFile] = []
             for attachment in context.activity.attachments:
                 file = await self._download_file(client, attachment)

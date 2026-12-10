@@ -8,7 +8,7 @@ from __future__ import annotations
 from typing import Optional, TypeVar, Callable, Any
 
 from microsoft_agents.hosting.core.turn_context import TurnContext
-from microsoft_agents.hosting.core.app.input_file import InputFile
+from microsoft_agents.hosting.core.app._input.input_file import InputFile
 from microsoft_agents.hosting.core.state import AgentState
 
 T = TypeVar("T")

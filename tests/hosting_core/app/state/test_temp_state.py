@@ -2,7 +2,7 @@ from dataclasses import dataclass
 
 import pytest
 
-from microsoft_agents.hosting.core.app.input_file import InputFile
+from microsoft_agents.hosting.core.app._input.input_file import InputFile
 from microsoft_agents.hosting.core.app.state import TempState
 
 
