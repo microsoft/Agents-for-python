@@ -69,6 +69,7 @@ class TokenValidationConfig(_Configurable):
     anonymous_allowed: bool = False
     default_jwt_settings: JwtConnectionSettings | None = None
     connections: dict[str, JwtConnectionSettings] = field(default_factory=dict)
+    allowed_callers: list[str] = field(default_factory=list)
 
     @classmethod
     def _from_config(cls, configuration: Configuration) -> TokenValidationConfig:
@@ -109,12 +110,35 @@ class TokenValidationConfig(_Configurable):
         if default_jwt_settings is not None and anonymous_allowed is None:
             anonymous_allowed = default_jwt_settings.anonymous_allowed
 
+        allowed_callers = (
+            token_validation.get(legpath("allowed_callers"), default=[]) or []
+        )
+        if isinstance(allowed_callers, str):
+            if allowed_callers == "*":
+                allowed_callers = []
+            else:
+                allowed_callers = [allowed_callers]
+        elif not isinstance(allowed_callers, list):
+            raise ValueError("Invalid type for allowed_callers; expected str or list.")
+
+        for i, caller in enumerate(allowed_callers):
+            if caller == "*":
+                allowed_callers = []
+                break
+            else:
+                if not isinstance(caller, str):
+                    raise ValueError(
+                        "Invalid type for allowed_callers; expected list of strings."
+                    )
+                allowed_callers[i] = caller.lower()
+
         return cls(
             tenant_id=tenant_id,
             audiences=audiences,
             connections=connections,
             default_jwt_settings=default_jwt_settings,
             anonymous_allowed=anonymous_allowed or False,
+            allowed_callers=allowed_callers,
         )
 
     def validate_audience(self, aud: Any) -> bool:

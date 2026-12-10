@@ -196,6 +196,25 @@ class JwtTokenValidator:
             decoded_token.get(AuthenticationConstants.TENANT_ID_CLAIM),
         )
 
+        if decoded_token.get(AuthenticationConstants.ISSUER_CLAIM) not in (
+            AuthenticationConstants.AGENTS_SDK_TOKEN_ISSUER,
+            AuthenticationConstants.GOV_AGENTS_SDK_TOKEN_ISSUER,
+        ):
+
+            # check if the caller is allowed according to the allowed_callers list
+            caller = decoded_token.get(
+                AuthenticationConstants.AUTHORIZED_PARTY,
+                decoded_token.get(AuthenticationConstants.APP_ID_CLAIM),
+            )
+            if self._config.allowed_callers:
+                if not caller:
+                    logger.warning("JWT caller not specified.")
+                    raise ValueError("Invalid audience.")
+
+                if caller.lower() not in self._config.allowed_callers:
+                    logger.warning("JWT audience not in allowed callers list.")
+                    raise ValueError("Invalid audience.")
+
         logger.debug("JWT token validated successfully.")
         return ClaimsIdentity(decoded_token, security_token=token)
 

@@ -58,6 +58,9 @@ class ClaimsIdentity:
         :return: The AppId if found, otherwise None.
         """
 
+        # Channel tokens identify the receiving agent in aud. Legacy Emulator
+        # identities may use appid instead. This fallback is not caller
+        # authorization: Entra tokens identify the caller in appid (v1) or azp (v2).
         return self.claims.get(
             AuthenticationConstants.AUDIENCE_CLAIM, None
         ) or self.claims.get(AuthenticationConstants.APP_ID_CLAIM, None)
