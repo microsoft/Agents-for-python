@@ -5,10 +5,10 @@ import pytest
 
 from microsoft_agents.activity import Attachment, Channels
 from microsoft_agents.hosting.core import OutboundHostValidator
-from microsoft_agents.hosting.core.app.attachment_downloader import (
+from microsoft_agents.hosting.core.app._input.attachment_downloader import (
     AttachmentDownloader,
 )
-from microsoft_agents.hosting.core.app.m365_attachment_downloader import (
+from microsoft_agents.hosting.core.app._input.m365_attachment_downloader import (
     M365AttachmentDownloader,
 )
 from microsoft_agents.hosting.testing import AgentClient, AgentEnvironment
