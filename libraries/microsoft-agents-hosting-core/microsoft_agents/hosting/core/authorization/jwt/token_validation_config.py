@@ -5,7 +5,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from typing import Any
-from collections.abc import Collection
 
 from microsoft_agents.activity.config import (
     Configuration,
@@ -73,8 +72,17 @@ class TokenValidationConfig(_Configurable):
     allowed_callers: frozenset[str] = field(default_factory=frozenset)
 
     def __post_init__(self):
+        """Normalize the caller policy for bound and programmatic settings.
+
+        Store application IDs in a lowercase frozenset for immutable,
+        case-insensitive matching. An exact ``"*"`` entry makes the policy
+        unrestricted, represented by an empty frozenset, matching .NET.
+        ``object.__setattr__`` initializes this field on the frozen dataclass.
+        """
         callers = frozenset(caller.lower() for caller in self.allowed_callers)
-        object.__setattr__(self, "allowed_callers", frozenset() if "*" in callers else callers)
+        object.__setattr__(
+            self, "allowed_callers", frozenset() if "*" in callers else callers
+        )
 
     @classmethod
     def _from_config(cls, configuration: Configuration) -> TokenValidationConfig:

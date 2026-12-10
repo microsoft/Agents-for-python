@@ -7,19 +7,27 @@ from types import SimpleNamespace
 
 import pytest
 from fastapi import Depends, FastAPI, Request
+from fastapi.responses import JSONResponse
 
+from microsoft_agents.activity import load_configuration_from_env
+from microsoft_agents.activity.config import Configuration
 from microsoft_agents.hosting.core.authorization import (
     AgentAuthConfiguration,
     ClaimsIdentity,
 )
 from microsoft_agents.hosting.core.http import HttpResponse
+from microsoft_agents.hosting.core.authorization.jwt import JwtTokenValidator
 from microsoft_agents.hosting.fastapi.jwt_authorization_middleware import (
     JwtAuthorizationMiddleware,
     jwt_authorization_decorator,
 )
+from tests._common.jwt_test_utils import generate_rsa_keypair, make_signed_jwt
 
 
-def _scope(auth_config: AgentAuthConfiguration, authorization: str | None = None):
+def _scope(
+    auth_config: AgentAuthConfiguration | Configuration,
+    authorization: str | None = None,
+):
     headers = []
     if authorization is not None:
         headers.append((b"authorization", authorization.encode()))
@@ -58,6 +66,63 @@ def _status(messages):
         for message in messages
         if message["type"] == "http.response.start"
     )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("use_decorator", [False, True])
+@pytest.mark.parametrize(
+    "caller, expected_status",
+    [("trusted-caller", 200), ("unlisted-caller", 401)],
+)
+async def test_fastapi_enforces_allowed_callers_before_calling_handler(
+    monkeypatch, use_decorator, caller, expected_status
+):
+    config = load_configuration_from_env(
+        {
+            "CONNECTIONS__SERVICE_CONNECTION__SETTINGS__CLIENTID": "agent-client",
+            "TOKENVALIDATION__ALLOWEDCALLERS": "TRUSTED-CALLER",
+        }
+    )
+    private_key, public_key = generate_rsa_keypair()
+    get_signing_key = AsyncMock(return_value=public_key)
+    monkeypatch.setattr(
+        JwtTokenValidator._jwk_client_manager, "get_signing_key", get_signing_key
+    )
+    token = make_signed_jwt(
+        private_key,
+        {
+            "aud": "agent-client",
+            "iss": "https://login.microsoftonline.com/tenant/v2.0",
+            "azp": caller,
+        },
+    )
+    scope = _scope(config, f"Bearer {token}")
+    scope["app"] = FastAPI()
+    scope["app"].state.agent_configuration = config
+    handler = AsyncMock(return_value=JSONResponse({"called": True}))
+    messages = []
+
+    async def downstream(scope, receive, send):
+        response = await handler(Request(scope))
+        await response(scope, receive, send)
+
+    if use_decorator:
+        response = await jwt_authorization_decorator(handler)(Request(scope))
+        status = response.status_code
+    else:
+        await JwtAuthorizationMiddleware(downstream)(
+            scope, _receive, lambda message: _record_send(messages, message)
+        )
+        status = _status(messages)
+
+    assert status == expected_status
+    get_signing_key.assert_awaited_once()
+    if expected_status == 200:
+        handler.assert_awaited_once()
+        assert scope["state"]["claims_identity"].claims["azp"] == caller
+    else:
+        handler.assert_not_awaited()
+        assert "claims_identity" not in scope["state"]
 
 
 @pytest.mark.asyncio

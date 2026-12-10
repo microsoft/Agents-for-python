@@ -189,11 +189,10 @@ class JwtTokenValidator:
         # are unaffected, and a missing ``tid`` claim skips the check rather
         # than failing closed.
         if matched_config.validate_issuer:
-            _validate_issuer(
-                iss, matched_config
-            )
+            _validate_issuer(iss, matched_config)
         _validate_tenant_binding(
-            iss, decoded_token.get(AuthenticationConstants.TENANT_ID_CLAIM),
+            iss,
+            decoded_token.get(AuthenticationConstants.TENANT_ID_CLAIM),
         )
 
         if iss not in (
@@ -209,14 +208,14 @@ class JwtTokenValidator:
             if self._config.allowed_callers:
                 if not caller:
                     logger.warning("JWT caller not specified.")
-                    raise ValueError("Invalid audience.")
+                    raise ValueError("Invalid caller.")
                 if not isinstance(caller, str):
                     logger.warning("JWT caller is not a string.")
-                    raise ValueError("Invalid audience.")
+                    raise ValueError("Invalid caller.")
 
                 if caller.lower() not in self._config.allowed_callers:
-                    logger.warning("JWT audience not in allowed callers list.")
-                    raise ValueError("Invalid audience.")
+                    logger.warning("JWT caller not in allowed callers list.")
+                    raise ValueError("Invalid caller.")
 
         logger.debug("JWT token validated successfully.")
         return ClaimsIdentity(decoded_token, security_token=token)
