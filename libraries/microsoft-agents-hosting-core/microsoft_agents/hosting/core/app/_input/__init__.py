@@ -9,5 +9,5 @@ __all__ = [
     "AttachmentDownloader",
     "M365AttachmentDownloader",
     "InputFile",
-    "InputFileDownloader"
+    "InputFileDownloader",
 ]

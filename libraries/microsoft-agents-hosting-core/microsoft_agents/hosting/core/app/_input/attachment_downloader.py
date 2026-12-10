@@ -67,7 +67,9 @@ class AttachmentDownloader(InputFileDownloader):
         if not context.activity.attachments:
             return []
 
-        async with _create_client(self._host_validator, self._client_session_kwargs) as client:
+        async with _create_client(
+            self._host_validator, self._client_session_kwargs
+        ) as client:
             files: list[InputFile] = []
             for attachment in context.activity.attachments:
                 file = await self._download_file(client, attachment)

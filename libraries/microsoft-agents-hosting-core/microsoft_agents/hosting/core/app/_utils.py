@@ -5,6 +5,7 @@ import re
 
 from ._type_defs import TextSelector
 
+
 def _matches_text(select: TextSelector | None = None, text: str | None = None) -> bool:
     """Checks if the given text matches the specified text selector.
 
