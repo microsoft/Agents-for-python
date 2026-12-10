@@ -49,9 +49,24 @@ class HttpAdapterBase(ChannelServiceAdapter, ABC):
         :param channel_service_client_factory: Factory for creating channel service clients.
         :param channel_service_client_factory_options: Optional dictionary of options to pass to the channel service client factory
             This is only used if channel_service_client_factory is not provided and connection_manager is provided.
+
+        .. note::
+            When a channel service client factory is supplied explicitly, the
+            adapter does not configure or replace that factory's outbound policy.
+            Configure the same OutboundHostValidator instance on both the adapter
+            and RestChannelServiceClientFactory to apply a consistent policy to
+            adapter validation and outbound HTTP requests.
+
+        .. warning::
+            Pass the validator through the adapter's host_validator argument,
+            not through channel_service_client_factory_options["validator"].
+            The adapter already supplies the factory's validator argument;
+            including it in the options dictionary raises TypeError because
+            the keyword is supplied twice.
         """
 
         async def on_turn_error(context: TurnContext, error: Exception):
+            """Print the error and send an error message and trace for the turn."""
             error_message = f"Exception caught : {error}"
             print(format_exc())
 
@@ -69,6 +84,8 @@ class HttpAdapterBase(ChannelServiceAdapter, ABC):
 
         factory: ChannelServiceClientFactoryBase
 
+        host_validator = host_validator or OutboundHostValidator(enabled=False)
+
         if channel_service_client_factory:
             factory = channel_service_client_factory
         else:
@@ -79,10 +96,10 @@ class HttpAdapterBase(ChannelServiceAdapter, ABC):
             factory = RestChannelServiceClientFactory(
                 connection_manager,
                 **(channel_service_client_factory_options or {}),
+                validator=host_validator,
             )
-        self._host_validator = host_validator or OutboundHostValidator(enabled=False)
 
-        super().__init__(factory)
+        super().__init__(factory, host_validator=host_validator)
 
     async def process_request(
         self, request: HttpRequestProtocol, agent: Agent

@@ -13,6 +13,8 @@ from microsoft_agents.hosting.core.turn_context import TurnContext
 
 
 class ChannelServiceClientFactoryBase(Protocol):
+    """Construct connector and user-token clients for adapter-managed turns."""
+
     @abstractmethod
     async def create_connector_client(
         self,
