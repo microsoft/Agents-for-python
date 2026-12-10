@@ -6,6 +6,7 @@ from unittest.mock import AsyncMock, MagicMock, Mock
 
 import pytest
 from aiohttp import ClientResponse, ClientSession
+from multidict import CIMultiDict, CIMultiDictProxy
 from yarl import URL
 
 from microsoft_agents.activity import (
@@ -158,6 +159,90 @@ def _patch_client_session(monkeypatch, session: _FakeSession) -> None:
 
 
 class TestM365AttachmentDownloaderSessionCredentials:
+    @pytest.mark.parametrize(
+        "headers_factory",
+        [
+            pytest.param(list, id="list"),
+            pytest.param(tuple, id="tuple"),
+            pytest.param(iter, id="iterator"),
+            pytest.param(CIMultiDict, id="multidict"),
+            pytest.param(
+                lambda pairs: CIMultiDictProxy(CIMultiDict(pairs)),
+                id="multidict-proxy",
+            ),
+        ],
+    )
+    def test_rejects_authorization_in_iterable_headers(self, headers_factory):
+        headers = headers_factory(
+            [
+                ("X-Custom", "first"),
+                ("aUtHoRiZaTiOn", "Bearer default-token"),
+                ("X-Custom", "second"),
+            ]
+        )
+
+        with pytest.raises(
+            ValueError, match="Session-default authentication is not supported"
+        ):
+            M365AttachmentDownloader(
+                connections=_FakeConnections(None),
+                client_session_kwargs={"headers": headers},
+            )
+
+    @pytest.mark.parametrize(
+        "headers_factory",
+        [
+            pytest.param(list, id="list"),
+            pytest.param(tuple, id="tuple"),
+            pytest.param(lambda pairs: (pair for pair in pairs), id="generator"),
+            pytest.param(CIMultiDict, id="multidict"),
+            pytest.param(
+                lambda pairs: CIMultiDictProxy(CIMultiDict(pairs)),
+                id="multidict-proxy",
+            ),
+        ],
+    )
+    @pytest.mark.asyncio
+    async def test_preserves_duplicate_headers_across_batches(
+        self, monkeypatch, headers_factory
+    ):
+        expected_headers = [("X-Custom", "first"), ("X-Custom", "second")]
+        received_headers = []
+        session = _FakeSession(
+            _FakeResponse(status=200, content=b"file", content_type="text/plain")
+        )
+
+        def create_session(**kwargs):
+            received_headers.append(list(CIMultiDict(kwargs["headers"]).items()))
+            return session
+
+        monkeypatch.setattr(
+            "microsoft_agents.hosting.core.app._input._utils.aiohttp.ClientSession",
+            create_session,
+        )
+        downloader = M365AttachmentDownloader(
+            connections=_FakeConnections(None),
+            use_anonymous=True,
+            client_session_kwargs={"headers": headers_factory(expected_headers)},
+        )
+        context = _make_context(
+            attachments=[
+                Attachment(
+                    content_type="text/plain", content_url="https://example.org/file"
+                )
+            ]
+        )
+
+        assert len(await downloader.download_files(context)) == 1
+        assert len(await downloader.download_files(context)) == 1
+        assert received_headers == [expected_headers, expected_headers]
+
+    def test_accepts_none_headers(self):
+        M365AttachmentDownloader(
+            connections=_FakeConnections(None),
+            client_session_kwargs={"headers": None},
+        )
+
     @pytest.mark.parametrize("use_anonymous", [False, True])
     @pytest.mark.parametrize(
         "session_kwargs",

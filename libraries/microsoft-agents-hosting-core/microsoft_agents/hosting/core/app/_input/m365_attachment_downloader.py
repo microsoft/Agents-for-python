@@ -8,6 +8,7 @@ import warnings
 from typing import Any, Awaitable, Callable
 
 import aiohttp
+from multidict import CIMultiDict
 
 from microsoft_agents.activity import (
     Attachment,
@@ -94,12 +95,17 @@ class M365AttachmentDownloader(InputFileDownloader):
         self._use_anonymous = use_anonymous
         self._scopes = scopes or []
 
-        if "headers" in self._client_session_kwargs:
-            if "authorization" in map(
-                lambda k: k.lower(), self._client_session_kwargs["headers"].keys()
-            ):
+        self._validate()
+
+    def _validate(self) -> None:
+        """Reject default authentication and retain reusable session headers."""
+        raw_headers = self._client_session_kwargs.get("headers")
+        if raw_headers is not None:
+            headers = CIMultiDict(raw_headers)
+            if "Authorization" in headers:
                 raise ValueError("Session-default authentication is not supported")
-        if self._client_session_kwargs.get("auth", None) is not None:
+            self._client_session_kwargs["headers"] = headers
+        if self._client_session_kwargs.get("auth") is not None:
             raise ValueError("Session-default authentication is not supported")
 
     async def download_files(self, context: TurnContext) -> list[InputFile]:
