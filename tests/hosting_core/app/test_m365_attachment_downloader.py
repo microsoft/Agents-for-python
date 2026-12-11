@@ -428,16 +428,24 @@ class TestM365AttachmentDownloaderRemoteContent:
     @pytest.mark.asyncio
     @pytest.mark.parametrize("pre_authorized", [False, True])
     @pytest.mark.parametrize("validation_enabled", [False, True])
+    @pytest.mark.parametrize("redirect_status", [302, 307, 308])
+    @pytest.mark.parametrize(
+        "cdn_url",
+        [
+            "https://cdn.example.org/file.txt",
+            "https://files.example.org:8443/file.txt",
+        ],
+        ids=["different-host", "different-port"],
+    )
     async def test_redirects_do_not_add_or_restore_bearer_credentials(
-        self, monkeypatch, pre_authorized, validation_enabled
+        self, monkeypatch, pre_authorized, validation_enabled, redirect_status, cdn_url
     ):
         initial_url = "https://files.example.org/file.txt"
-        cdn_url = "https://cdn.example.org/file.txt"
         final_url = "https://files.example.org/final.txt"
         responses = []
         for url, location in [(initial_url, cdn_url), (cdn_url, final_url)]:
             response = MagicMock(spec=ClientResponse)
-            response.status = 302
+            response.status = redirect_status
             response.method = "GET"
             response.url = URL(url)
             response.headers = {"Location": location}
@@ -609,22 +617,40 @@ class TestM365AttachmentDownloaderRemoteContent:
         connections.get_token_provider_from_activity.assert_not_called()
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize("validation_enabled", [False, True])
+    @pytest.mark.parametrize(
+        "download_url",
+        [
+            "https://example.org/real-download",
+            "https://external-tenant.blob.core.windows.net/file.txt",
+            "https://external-tenant.sharepoint.com/file.txt",
+        ],
+        ids=["arbitrary-https", "azure-blob", "sharepoint"],
+    )
     async def test_downloads_remote_file_using_download_url_from_content(
-        self, monkeypatch
+        self, monkeypatch, download_url, validation_enabled
     ):
         response = _FakeResponse(
             status=200, content=b"file-bytes", content_type="text/plain"
         )
-        session = _FakeSession(response)
-        _patch_client_session(monkeypatch, session)
+        validator = (
+            OutboundHostValidator(enabled=True, hosts=["example.org"])
+            if validation_enabled
+            else None
+        )
+        session = _FakeSession(response, validator=validator)
+        if validator is not None:
+            monkeypatch.setattr(validator, "client", lambda kwargs: session)
+        else:
+            _patch_client_session(monkeypatch, session)
         token_provider = _FakeTokenProvider("p")
         downloader = M365AttachmentDownloader(
-            connections=_FakeConnections(token_provider)
+            connections=_FakeConnections(token_provider), host_validator=validator
         )
         attachment = Attachment(
             content_type="text/plain",
             content_url="https://example.org/file.txt",
-            content={"downloadUrl": "https://example.org/real-download"},
+            content={"downloadUrl": download_url},
             name="file.txt",
         )
         context = _make_context(attachments=[attachment])
@@ -634,7 +660,7 @@ class TestM365AttachmentDownloaderRemoteContent:
         assert len(files) == 1
         assert files[0].content == b"file-bytes"
         assert files[0].content_url == "https://example.org/file.txt"
-        assert session.requested_urls == ["https://example.org/real-download"]
+        assert session.requested_urls == [download_url]
         assert session.request_headers == [{}]
         assert token_provider.request_count == 0
 
