@@ -516,11 +516,25 @@ class TestRestChannelServiceClientFactory:
         "role", [RoleTypes.agentic_identity, RoleTypes.agentic_user]
     )
     @pytest.mark.parametrize("client_kind", ["connector", "user_token"])
-    @pytest.mark.parametrize("missing_identity", [False, True])
+    @pytest.mark.parametrize(
+        ("missing_identity", "error", "message"),
+        [
+            (False, PermissionError, "Authenticated identity required"),
+            (True, ValueError, "context.identity is required for agentic activities"),
+        ],
+        ids=["anonymous", "missing"],
+    )
     async def test_agentic_clients_reject_unauthenticated_identity(
-        self, mocker, activity_agentic_user, role, client_kind, missing_identity
+        self,
+        mocker,
+        activity_agentic_user,
+        role,
+        client_kind,
+        missing_identity,
+        error,
+        message,
     ):
-        """Reject missing or anonymous agentic identity before provider resolution."""
+        """Preserve missing-identity ValueError and reject anonymous provider lookup."""
         connections = mocker.Mock(spec=Connections)
         factory = RestChannelServiceClientFactory(connections)
         identity = ClaimsIdentity()
@@ -529,7 +543,7 @@ class TestRestChannelServiceClientFactory:
         context.activity.recipient.role = role
         context.identity = None if missing_identity else identity
 
-        with pytest.raises(PermissionError, match="Authenticated identity required"):
+        with pytest.raises(error, match=message):
             if client_kind == "connector":
                 await factory.create_connector_client(
                     context,
@@ -543,6 +557,50 @@ class TestRestChannelServiceClientFactory:
 
         connections.get_token_provider.assert_not_called()
         connections.get_connection.assert_not_called()
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("client_kind", ["connector", "user_token"])
+    @pytest.mark.parametrize(
+        ("missing_field", "message"),
+        [
+            ("agentic_app_id", "Agent instance ID is required"),
+            ("tenant_id", "Agentic tenant ID is required"),
+            ("agentic_user_id", "Agentic user is required"),
+        ],
+    )
+    async def test_agentic_clients_preserve_missing_field_value_error(
+        self,
+        mocker,
+        activity_agentic_user,
+        authenticated_identity,
+        client_kind,
+        missing_field,
+        message,
+    ):
+        """Missing agentic fields retain ValueError through both public factories."""
+        provider = mocker.Mock(spec=AccessTokenProviderBase)
+        provider.config = ConnectionSettingsBase()
+        connections = mocker.Mock(spec=Connections)
+        connections.get_token_provider.return_value = provider
+        factory = RestChannelServiceClientFactory(connections)
+        context = mocker.Mock(spec=TurnContext)
+        context.activity = activity_agentic_user
+        context.identity = authenticated_identity
+        setattr(context.activity.recipient, missing_field, None)
+
+        with pytest.raises(ValueError, match=message):
+            if client_kind == "connector":
+                await factory.create_connector_client(
+                    context,
+                    authenticated_identity,
+                    DEFAULTS.service_url,
+                    AuthenticationConstants.AGENTS_SDK_SCOPE,
+                )
+            else:
+                await factory.create_user_token_client(context, authenticated_identity)
+
+        provider.get_agentic_instance_token.assert_not_called()
+        provider.get_agentic_user_token.assert_not_called()
 
     @pytest.mark.asyncio
     async def test_anonymous_agentic_user_token_client_uses_no_credentials(
