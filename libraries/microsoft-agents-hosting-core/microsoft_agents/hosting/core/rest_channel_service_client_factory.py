@@ -62,7 +62,8 @@ class RestChannelServiceClientFactory(ChannelServiceClientFactoryBase):
         :param context: Turn containing the agentic identity and activity.
         :param service_url: Destination used to select the token provider.
         :return: An access token for the agentic request.
-        :raises ValueError: If required identity fields or the token are missing.
+        :raises ValueError: If the identity, required agentic fields, or token is missing.
+        :raises PermissionError: If the identity permits anonymous access.
         """
         logger.info(
             "Creating connector client for agentic request to service_url: %s",
@@ -71,6 +72,8 @@ class RestChannelServiceClientFactory(ChannelServiceClientFactoryBase):
 
         if not context.identity:
             raise ValueError("context.identity is required for agentic activities")
+        if context.identity.allow_anonymous:
+            raise PermissionError("Authenticated identity required")
 
         connection = self._connection_manager.get_token_provider(
             context.identity, service_url

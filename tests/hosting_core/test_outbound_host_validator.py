@@ -234,11 +234,15 @@ class TestOutboundHostValidator:
             "http://graph.microsoft.com/v1.0/me",
             "https://localhost/admin",
             "https://evil.trafficmanager.net/relay",
+            "https:///file",
+            "https://user@graph.microsoft.com/file",
+            "https://graph.microsoft.com:invalid/file",
             "ftp://graph.microsoft.com/file",
             None,
         ],
     )
     def test_enabled_denies_unknown_or_invalid_urls(self, url):
+        """Reject malformed URLs, disallowed schemes, and unknown hosts when enabled."""
         validator = OutboundHostValidator(enabled=True)
 
         assert validator.is_allowed(url) is False
@@ -478,6 +482,48 @@ class TestOutboundHostValidatorConfiguration:
         assert validator.is_allowed("https://graph.microsoft.com/file") is False
         assert validator.is_allowed("https://excluded.example/file") is False
         assert validator.is_allowed("http://contoso.com/file") is False
+
+    @pytest.mark.parametrize(
+        "enabled_settings",
+        [
+            {},
+            {"OutboundHostValidator__Enabled": ""},
+            {"OutboundHostValidator__Enabled": "   "},
+        ],
+        ids=["omitted", "empty", "whitespace"],
+    )
+    def test_from_loaded_configuration_enables_configured_hosts(self, enabled_settings):
+        """Omitted or blank Enabled must not disable configured host restrictions."""
+        validator = OutboundHostValidator.from_config(
+            load_configuration_from_env(
+                {
+                    "OutboundHostValidator__Hosts__0": "contoso.com",
+                    "OutboundHostValidator__IncludeDefaultMicrosoftHosts": "false",
+                    **enabled_settings,
+                }
+            )
+        )
+
+        assert validator.enabled is True
+        assert validator.is_allowed("https://contoso.com/file") is True
+        assert validator.is_allowed("https://excluded.example/file") is False
+
+    @pytest.mark.parametrize("enabled", [False, "false"], ids=["boolean", "string"])
+    def test_from_loaded_configuration_explicit_false_overrides_hosts(self, enabled):
+        """Explicit false overrides automatic enablement even with populated Hosts."""
+        validator = OutboundHostValidator.from_config(
+            load_configuration_from_env(
+                {
+                    "OutboundHostValidator__Hosts__0": "contoso.com",
+                    "OutboundHostValidator__Enabled": enabled,
+                    "OutboundHostValidator__IncludeDefaultMicrosoftHosts": "false",
+                }
+            )
+        )
+
+        assert validator.enabled is False
+        assert validator.is_allowed("https://contoso.com/file") is True
+        assert validator.is_allowed("https://excluded.example/file") is True
 
     @pytest.mark.parametrize(
         "option",

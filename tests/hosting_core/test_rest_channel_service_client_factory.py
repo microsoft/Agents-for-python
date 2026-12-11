@@ -52,6 +52,12 @@ class TestRestChannelServiceClientFactory:
         return request.param
 
     @pytest.fixture
+    def authenticated_identity(self):
+        return ClaimsIdentity(
+            claims={"aud": DEFAULTS.ms_app_id}, authentication_type="test"
+        )
+
+    @pytest.fixture
     def activity_agentic_user(self):
         return Activity(
             type="message",
@@ -279,7 +285,7 @@ class TestRestChannelServiceClientFactory:
     @pytest.mark.parametrize("alt_blueprint", [True, False])
     @pytest.mark.asyncio
     async def test_create_connector_client_agentic_identity(
-        self, mocker, activity_agentic_identity, alt_blueprint
+        self, mocker, activity_agentic_identity, alt_blueprint, authenticated_identity
     ):
         # setup
         mock_connector_client = mocker.Mock(spec=TeamsConnectorClient)
@@ -306,13 +312,14 @@ class TestRestChannelServiceClientFactory:
 
         factory = RestChannelServiceClientFactory(connection_manager)
 
-        claims_identity = mocker.Mock(spec=ClaimsIdentity)
+        claims_identity = authenticated_identity
         service_url = DEFAULTS.service_url
         audience = "https://service.audience/"
         scopes = ["scope1", "scope2"]
 
         context = mocker.Mock(spec=TurnContext)
         context.activity = activity_agentic_identity
+        context.identity = claims_identity
 
         # test
 
@@ -343,7 +350,7 @@ class TestRestChannelServiceClientFactory:
 
     @pytest.mark.asyncio
     async def test_create_connector_client_agentic_identity_non_msal_provider(
-        self, mocker, activity_agentic_identity
+        self, mocker, activity_agentic_identity, authenticated_identity
     ):
         """Providers without ``_msal_configuration`` (e.g. the Entra sidecar)
         must still work via the generic ``config`` attribute."""
@@ -374,11 +381,12 @@ class TestRestChannelServiceClientFactory:
 
         context = mocker.Mock(spec=TurnContext)
         context.activity = activity_agentic_identity
+        context.identity = authenticated_identity
 
         # test
         await factory.create_connector_client(
             context,
-            mocker.Mock(spec=ClaimsIdentity),
+            authenticated_identity,
             DEFAULTS.service_url,
             "https://service.audience/",
             ["scope1", "scope2"],
@@ -392,7 +400,7 @@ class TestRestChannelServiceClientFactory:
 
     @pytest.mark.asyncio
     async def test_create_connector_client_agentic_no_configuration(
-        self, mocker, activity_agentic_identity
+        self, mocker, activity_agentic_identity, authenticated_identity
     ):
         """A provider without an alternate blueprint configured must not raise; it
         should simply skip the alternate-blueprint redirect."""
@@ -417,11 +425,12 @@ class TestRestChannelServiceClientFactory:
 
         context = mocker.Mock(spec=TurnContext)
         context.activity = activity_agentic_identity
+        context.identity = authenticated_identity
 
         # test
         await factory.create_connector_client(
             context,
-            mocker.Mock(spec=ClaimsIdentity),
+            authenticated_identity,
             DEFAULTS.service_url,
             "https://service.audience/",
             ["scope1", "scope2"],
@@ -436,7 +445,7 @@ class TestRestChannelServiceClientFactory:
     @pytest.mark.parametrize("alt_blueprint", [True, False])
     @pytest.mark.asyncio
     async def test_create_connector_client_agentic_user(
-        self, mocker, activity_agentic_user, alt_blueprint
+        self, mocker, activity_agentic_user, alt_blueprint, authenticated_identity
     ):
         # setup
         mock_connector_client = mocker.Mock(spec=TeamsConnectorClient)
@@ -463,13 +472,14 @@ class TestRestChannelServiceClientFactory:
 
         factory = RestChannelServiceClientFactory(connection_manager)
 
-        claims_identity = mocker.Mock(spec=ClaimsIdentity)
+        claims_identity = authenticated_identity
         service_url = DEFAULTS.service_url
         audience = "https://service.audience/"
         scopes = ["scope1", "scope2"]
 
         context = mocker.Mock(spec=TurnContext)
         context.activity = activity_agentic_user
+        context.identity = claims_identity
 
         # test
 
@@ -500,6 +510,117 @@ class TestRestChannelServiceClientFactory:
         constructor.assert_called_once_with(
             endpoint=DEFAULTS.service_url, token=DEFAULTS.token, session=None
         )
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "role", [RoleTypes.agentic_identity, RoleTypes.agentic_user]
+    )
+    @pytest.mark.parametrize("client_kind", ["connector", "user_token"])
+    @pytest.mark.parametrize(
+        ("missing_identity", "error", "message"),
+        [
+            (False, PermissionError, "Authenticated identity required"),
+            (True, ValueError, "context.identity is required for agentic activities"),
+        ],
+        ids=["anonymous", "missing"],
+    )
+    async def test_agentic_clients_reject_unauthenticated_identity(
+        self,
+        mocker,
+        activity_agentic_user,
+        role,
+        client_kind,
+        missing_identity,
+        error,
+        message,
+    ):
+        """Preserve missing-identity ValueError and reject anonymous provider lookup."""
+        connections = mocker.Mock(spec=Connections)
+        factory = RestChannelServiceClientFactory(connections)
+        identity = ClaimsIdentity()
+        context = mocker.Mock(spec=TurnContext)
+        context.activity = activity_agentic_user
+        context.activity.recipient.role = role
+        context.identity = None if missing_identity else identity
+
+        with pytest.raises(error, match=message):
+            if client_kind == "connector":
+                await factory.create_connector_client(
+                    context,
+                    identity,
+                    DEFAULTS.service_url,
+                    AuthenticationConstants.AGENTS_SDK_SCOPE,
+                    use_anonymous=True,
+                )
+            else:
+                await factory.create_user_token_client(context, identity)
+
+        connections.get_token_provider.assert_not_called()
+        connections.get_connection.assert_not_called()
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("client_kind", ["connector", "user_token"])
+    @pytest.mark.parametrize(
+        ("missing_field", "message"),
+        [
+            ("agentic_app_id", "Agent instance ID is required"),
+            ("tenant_id", "Agentic tenant ID is required"),
+            ("agentic_user_id", "Agentic user is required"),
+        ],
+    )
+    async def test_agentic_clients_preserve_missing_field_value_error(
+        self,
+        mocker,
+        activity_agentic_user,
+        authenticated_identity,
+        client_kind,
+        missing_field,
+        message,
+    ):
+        """Missing agentic fields retain ValueError through both public factories."""
+        provider = mocker.Mock(spec=AccessTokenProviderBase)
+        provider.config = ConnectionSettingsBase()
+        connections = mocker.Mock(spec=Connections)
+        connections.get_token_provider.return_value = provider
+        factory = RestChannelServiceClientFactory(connections)
+        context = mocker.Mock(spec=TurnContext)
+        context.activity = activity_agentic_user
+        context.identity = authenticated_identity
+        setattr(context.activity.recipient, missing_field, None)
+
+        with pytest.raises(ValueError, match=message):
+            if client_kind == "connector":
+                await factory.create_connector_client(
+                    context,
+                    authenticated_identity,
+                    DEFAULTS.service_url,
+                    AuthenticationConstants.AGENTS_SDK_SCOPE,
+                )
+            else:
+                await factory.create_user_token_client(context, authenticated_identity)
+
+        provider.get_agentic_instance_token.assert_not_called()
+        provider.get_agentic_user_token.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_anonymous_agentic_user_token_client_uses_no_credentials(
+        self, mocker, activity_agentic_user
+    ):
+        """Explicit anonymous mode creates a client without resolving token providers."""
+        connections = mocker.Mock(spec=Connections)
+        factory = RestChannelServiceClientFactory(connections)
+        identity = ClaimsIdentity()
+        context = mocker.Mock(spec=TurnContext)
+        context.identity = identity
+        context.activity = activity_agentic_user
+
+        client = await factory.create_user_token_client(
+            context, identity, use_anonymous=True
+        )
+        await client.close()
+
+        connections.get_token_provider.assert_not_called()
+        connections.get_connection.assert_not_called()
 
 
 @pytest.mark.integration

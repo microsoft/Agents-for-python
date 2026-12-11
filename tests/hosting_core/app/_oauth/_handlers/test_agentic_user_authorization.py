@@ -11,6 +11,7 @@ from microsoft_agents.activity.config import Configuration
 
 from microsoft_agents.authentication.msal import MsalAuth, MsalConnectionManager
 
+from microsoft_agents.hosting.core import ClaimsIdentity
 from microsoft_agents.hosting.core.app.oauth import AgenticUserAuthorization
 from microsoft_agents.hosting.core.storage import MemoryStorage
 from microsoft_agents.hosting.core._oauth import _FlowStateTag
@@ -31,6 +32,9 @@ class TestUtils:
 
         def my_func(context):
             context.activity.recipient.tenant_id = DEFAULTS.tenant_id
+            context.identity = ClaimsIdentity(
+                claims={"aud": DEFAULTS.ms_app_id}, authentication_type="test"
+            )
             return context
 
         self.TurnContext = lambda *args, **kwargs: my_func(
@@ -86,6 +90,106 @@ class TestUtils:
 
 
 class TestAgenticUserAuthorization(TestUtils):
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("method", ["instance", "user"])
+    @pytest.mark.parametrize("alt_blueprint", [None, "alternate-blueprint"])
+    async def test_anonymous_identity_rejected_before_provider_lookup(
+        self,
+        mocker,
+        agentic_role,
+        auth_handler_settings,
+        method,
+        alt_blueprint,
+    ):
+        """Reject anonymous identities before default or alternate provider lookup."""
+        provider = self.mock_provider(mocker)
+        connections = mocker.Mock(spec=MsalConnectionManager)
+        connections.get_token_provider.return_value = provider
+        connections.get_connection.return_value = provider
+        auth = AgenticUserAuthorization(
+            MemoryStorage(),
+            connections,
+            config={**auth_handler_settings, "_alt_blueprint_name": alt_blueprint},
+            auth_handler_id=DEFAULTS.agentic_auth_handler_id,
+        )
+        context = self.TurnContext(
+            mocker,
+            activity=Activity(
+                type="message",
+                recipient=ChannelAccount(
+                    role=agentic_role,
+                    agentic_app_id=DEFAULTS.agentic_instance_id,
+                    agentic_user_id=DEFAULTS.agentic_user_id,
+                ),
+            ),
+        )
+        context.identity = ClaimsIdentity()
+
+        with pytest.raises(PermissionError, match="Authenticated identity required"):
+            if method == "instance":
+                await auth.get_agentic_instance_token(context)
+            else:
+                await auth.get_agentic_user_token(context, ["user.Read"])
+
+        connections.get_token_provider.assert_not_called()
+        connections.get_connection.assert_not_called()
+        provider.get_agentic_instance_token.assert_not_awaited()
+        provider.get_agentic_user_token.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("method", "missing_field", "message"),
+        [
+            ("instance", "tenant_id", "missing agentic tenant Id"),
+            ("user", "tenant_id", "missing agentic tenant Id"),
+            (
+                "user",
+                "agentic_app_id",
+                "missing agentic User Id or agentic instance Id",
+            ),
+        ],
+    )
+    async def test_missing_identity_fields_raise_value_error(
+        self,
+        mocker,
+        agentic_role,
+        auth_handler_settings,
+        method,
+        missing_field,
+        message,
+    ):
+        """Incomplete agentic context raises ValueError without acquiring tokens."""
+        provider = self.mock_provider(mocker)
+        connections = mocker.Mock(spec=MsalConnectionManager)
+        connections.get_token_provider.return_value = provider
+        auth = AgenticUserAuthorization(
+            MemoryStorage(),
+            connections,
+            config=auth_handler_settings,
+            auth_handler_id=DEFAULTS.agentic_auth_handler_id,
+        )
+        context = self.TurnContext(
+            mocker,
+            activity=Activity(
+                type="message",
+                recipient=ChannelAccount(
+                    role=agentic_role,
+                    agentic_app_id=DEFAULTS.agentic_instance_id,
+                    agentic_user_id=DEFAULTS.agentic_user_id,
+                ),
+            ),
+        )
+        setattr(context.activity.recipient, missing_field, None)
+
+        with pytest.raises(ValueError, match=message):
+            if method == "instance":
+                await auth.get_agentic_instance_token(context)
+            else:
+                await auth.get_agentic_user_token(context, ["user.Read"])
+
+        provider.get_agentic_instance_token.assert_not_awaited()
+        provider.get_agentic_user_token.assert_not_awaited()
+
     @pytest.mark.asyncio
     async def test_get_agentic_instance_token_not_agentic(
         self, mocker, non_agentic_role, agentic_auth

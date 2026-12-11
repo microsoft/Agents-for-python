@@ -200,13 +200,36 @@ class TestConnectorUserAuthorization(TestEnv):
         self,
         mocker,
         connector_authorization,
+        caplog,
     ):
-        """Test that get_refreshed_token raises ValueError for expired token."""
+        """Expired credentials raise ValueError, are logged, and never reach OBO."""
         expired_token = make_expired_jwt()
         context = self.TurnContext(mocker, security_token=expired_token)
+        handle_obo = mocker.patch.object(
+            connector_authorization, "_handle_obo", new_callable=mocker.AsyncMock
+        )
 
         with pytest.raises(ValueError, match="Unexpected connector token expiration"):
             await connector_authorization.get_refreshed_token(context)
+
+        assert "Error checking token expiration" in caplog.text
+        handle_obo.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    async def test_get_refreshed_token_preserves_invalid_expiration_error(
+        self, mocker, connector_authorization, context, caplog
+    ):
+        """Malformed expiration data retains ValueError and its diagnostic log."""
+        mocker.patch.object(
+            connector_authorization,
+            "_create_token_response",
+            return_value=TokenResponse(token="token", expiration="not-a-date"),
+        )
+
+        with pytest.raises(ValueError):
+            await connector_authorization.get_refreshed_token(context)
+
+        assert "Error checking token expiration" in caplog.text
 
     @pytest.mark.asyncio
     async def test_get_refreshed_token_handles_obo_failure(

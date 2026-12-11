@@ -66,6 +66,8 @@ class _UserAuthorization(_AuthorizationHandler):
         :return: A tuple containing the OAuthFlow and FlowStorageClient created from the
             context and the specified auth handler.
         :rtype: tuple[OAuthFlow, FlowStorageClient]
+        :raises ValueError: If the token-client service, identity, channel ID, or
+            user ID is missing.
         """
         user_token_client = context.services.get(UserTokenClientBase)
         if not user_token_client:
