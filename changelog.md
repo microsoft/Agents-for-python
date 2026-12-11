@@ -15,6 +15,8 @@
 
 - **M365 Attachment Credentials**: Download pre-authorized HTTPS `content.downloadUrl` attachments without resolving credentials or sending a bearer token. Authenticated `content_url` downloads acquire a token lazily and reuse it within the batch; anonymous and inline attachments no longer require an identity or token provider.
 - **Empty Attachments**: Fixed `M365AttachmentDownloader` raising an error when the activity omits its attachments.
+- **Outbound Host Validator Configuration**: Configured hosts now enable validation when `Enabled` is omitted, matching direct construction. Explicit `Enabled: false` remains respected.
+- **Agentic Authentication**: Require authenticated identities before resolving agentic token providers and report missing agentic authentication context as `PermissionError`.
 
 # Microsoft 365 Agents SDK for Python - Release Notes v1.10.0
 
