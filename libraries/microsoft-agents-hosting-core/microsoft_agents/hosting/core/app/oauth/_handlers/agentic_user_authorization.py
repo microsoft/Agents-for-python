@@ -74,12 +74,17 @@ class AgenticUserAuthorization(_AuthorizationHandler):
         :type context: TurnContext
         :return: The agentic instance token, or None if not an agentic request.
         :rtype: Optional[str]
+        :raises PermissionError: If the identity permits anonymous access.
+        :raises ValueError: If the agentic tenant ID is missing.
         """
 
         if not context.activity.is_agentic_request():
             return TokenResponse()
 
-        assert context.identity
+        assert context.identity  # should be true at this point
+        if context.identity.allow_anonymous:
+            raise PermissionError("Authenticated identity required")
+
         connection = self._connection_manager.get_token_provider(
             context.identity, "agentic"
         )
@@ -114,6 +119,8 @@ class AgenticUserAuthorization(_AuthorizationHandler):
         :type scopes: list[str]
         :return: The agentic user token, or None if not an agentic request or no user.
         :rtype: Optional[str]
+        :raises PermissionError: If the identity permits anonymous access.
+        :raises ValueError: If the agentic user, instance, or tenant ID is missing.
         """
         logger.info("Retrieving agentic user token for scopes: %s", scopes)
 
@@ -123,7 +130,10 @@ class AgenticUserAuthorization(_AuthorizationHandler):
         ):
             return TokenResponse()
 
-        assert context.identity
+        assert context.identity  # should be true at this point
+        if context.identity.allow_anonymous:
+            raise PermissionError("Authenticated identity required")
+
         if self._alt_blueprint_name:
             logger.debug(
                 "Using alternative blueprint name for agentic user token retrieval: %s",

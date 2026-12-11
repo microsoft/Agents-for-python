@@ -90,6 +90,160 @@ class TestMsalAuth:
         )
 
 
+class TestMsalAuthTokenAcquisitionFailures:
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "client_type", [ManagedIdentityClient, ConfidentialClientApplication]
+    )
+    @pytest.mark.parametrize(
+        "response", [None, {}, {"error": "invalid_client"}, {"access_token": ""}]
+    )
+    async def test_get_access_token_rejects_missing_token(
+        self, mocker, client_type, response
+    ):
+        """Missing provider tokens raise ValueError for both MSAL client types."""
+        auth = MockMsalAuth(mocker, client_type, response)
+
+        with pytest.raises(ValueError):
+            await auth.get_access_token("https://example.com", ["scope"])
+
+    @pytest.mark.asyncio
+    async def test_get_access_token_rejects_missing_expiration(self, mocker):
+        """A token lacking both expiration fields is an acquisition failure."""
+        auth = MockMsalAuth(
+            mocker, ConfidentialClientApplication, {"access_token": "token"}
+        )
+
+        with pytest.raises(ValueError, match="does not include an expiration"):
+            await auth.get_access_token("https://example.com", ["scope"])
+
+    @pytest.mark.asyncio
+    async def test_get_access_token_preserves_invalid_resource_error(self, mocker):
+        """Reject malformed resource URLs with ValueError before invoking MSAL."""
+        auth = MockMsalAuth(mocker, ConfidentialClientApplication)
+
+        with pytest.raises(ValueError):
+            await auth.get_access_token("not-a-url", ["scope"])
+
+        auth.mock_client.acquire_token_for_client.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_on_behalf_of_rejects_failed_acquisition(self, mocker):
+        """An MSAL error response in the OBO flow raises ValueError."""
+        auth = MockMsalAuth(mocker, ConfidentialClientApplication)
+        auth.mock_client.acquire_token_on_behalf_of.return_value = {
+            "error": "invalid_grant"
+        }
+
+        with pytest.raises(ValueError):
+            await auth.acquire_token_on_behalf_of(["scope"], "assertion")
+
+    @pytest.fixture
+    def agentic_auth(self, mocker):
+        auth = MockMsalAuth(mocker, ConfidentialClientApplication)
+        mocker.patch.object(
+            auth,
+            "get_agentic_application_token",
+            new=mocker.AsyncMock(return_value="application-token"),
+        )
+        instance_client = mocker.Mock(spec=ConfidentialClientApplication)
+        constructor = mocker.patch(
+            "microsoft_agents.authentication.msal.msal_auth.ConfidentialClientApplication",
+            return_value=instance_client,
+        )
+        return auth, instance_client, constructor
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("application_token", [None, ""])
+    async def test_instance_token_requires_application_token(
+        self, agentic_auth, application_token
+    ):
+        """Stop the instance exchange when its prerequisite token is absent."""
+        auth, _, constructor = agentic_auth
+        auth.get_agentic_application_token.return_value = application_token
+
+        with pytest.raises(Exception) as exc_info:
+            await auth.get_agentic_instance_token("tenant", "instance")
+
+        assert type(exc_info.value) is Exception
+        constructor.assert_not_called()
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("response", "error"),
+        [
+            (None, Exception),
+            ({}, Exception),
+            ({"error": "invalid_client"}, ValueError),
+            ({"access_token": ""}, ValueError),
+        ],
+    )
+    async def test_instance_token_rejects_failed_acquisition(
+        self, agentic_auth, response, error
+    ):
+        """Preserve distinct errors for absent results versus tokenless responses."""
+        auth, instance_client, _ = agentic_auth
+        instance_client.acquire_token_for_client.return_value = response
+
+        with pytest.raises(error) as exc_info:
+            await auth.get_agentic_instance_token("tenant", "instance")
+
+        assert type(exc_info.value) is error
+
+    @pytest.mark.asyncio
+    async def test_instance_token_returns_acquired_tokens(self, agentic_auth):
+        """A successful instance exchange returns both acquired tokens unchanged."""
+        auth, instance_client, _ = agentic_auth
+        instance_client.acquire_token_for_client.return_value = {
+            "access_token": "instance-token"
+        }
+
+        assert await auth.get_agentic_instance_token("tenant", "instance") == (
+            "instance-token",
+            "application-token",
+        )
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "tokens", [(None, "application-token"), ("instance-token", None), ("", "")]
+    )
+    async def test_user_token_requires_instance_and_application_tokens(
+        self, mocker, agentic_auth, tokens
+    ):
+        """Reject either missing prerequisite token before creating a user client."""
+        auth, _, constructor = agentic_auth
+        mocker.patch.object(
+            auth,
+            "get_agentic_instance_token",
+            new=mocker.AsyncMock(return_value=tokens),
+        )
+
+        with pytest.raises(Exception) as exc_info:
+            await auth.get_agentic_user_token("tenant", "instance", "user", ["scope"])
+
+        assert type(exc_info.value) is Exception
+        constructor.assert_not_called()
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("response", [None, {}, {"error": "invalid_grant"}])
+    async def test_user_token_preserves_missing_result(
+        self, mocker, agentic_auth, response
+    ):
+        """Preserve the optional contract: a failed final user exchange returns None."""
+        auth, instance_client, _ = agentic_auth
+        mocker.patch.object(
+            auth,
+            "get_agentic_instance_token",
+            new=mocker.AsyncMock(return_value=("instance-token", "application-token")),
+        )
+        instance_client.acquire_token_for_client.return_value = response
+
+        assert (
+            await auth.get_agentic_user_token("tenant", "instance", "user", ["scope"])
+            is None
+        )
+
+
 class TestMsalAuthTenantResolution:
     """
     Test suite for testing tenant resolution methods in MsalAuth.

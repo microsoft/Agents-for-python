@@ -112,6 +112,8 @@ class ConnectorUserAuthorization(_AuthorizationHandler):
         :type exchange_scopes: Optional[list[str]], Optional
         :return: The token response, potentially after OBO exchange.
         :rtype: TokenResponse
+        :raises ValueError: If the security token is missing, expired, or has
+            a malformed expiration.
         """
         token_response = self._create_token_response(context)
 

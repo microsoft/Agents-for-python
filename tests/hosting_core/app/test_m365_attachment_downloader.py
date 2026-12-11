@@ -5,7 +5,7 @@ import json
 from unittest.mock import AsyncMock, MagicMock, Mock
 
 import pytest
-from aiohttp import ClientResponse, ClientSession
+from aiohttp import ClientConnectionError, ClientResponse, ClientSession
 from multidict import CIMultiDict, CIMultiDictProxy
 from yarl import URL
 
@@ -440,6 +440,11 @@ class TestM365AttachmentDownloaderRemoteContent:
     async def test_redirects_do_not_add_or_restore_bearer_credentials(
         self, monkeypatch, pre_authorized, validation_enabled, redirect_status, cdn_url
     ):
+        """Drive aiohttp redirects with synthetic responses, with or without policy.
+
+        Cross-host/port hops strip bearers, including when returning to the
+        initial origin. Preauthorized requests remain unauthenticated throughout.
+        """
         initial_url = "https://files.example.org/file.txt"
         final_url = "https://files.example.org/final.txt"
         responses = []
@@ -591,10 +596,11 @@ class TestM365AttachmentDownloaderRemoteContent:
         assert session.request_headers == expected_headers * 2
 
     @pytest.mark.asyncio
-    @pytest.mark.parametrize("status", [401, 403, 404])
+    @pytest.mark.parametrize("status", [401, 403, 404, 500])
     async def test_failed_signed_download_does_not_retry_content_url(
         self, monkeypatch, status
     ):
+        """HTTP failures on a signed URL never retry the authenticated content_url."""
         session = _FakeSession(
             _FakeResponse(status=status, content=b"", content_type="text/plain")
         )
@@ -617,6 +623,35 @@ class TestM365AttachmentDownloaderRemoteContent:
         connections.get_token_provider_from_activity.assert_not_called()
 
     @pytest.mark.asyncio
+    async def test_signed_transport_error_propagates_without_authenticated_retry(
+        self, monkeypatch
+    ):
+        """Propagate signed-download connection errors without acquiring credentials."""
+        session = _FakeSession(
+            _FakeResponse(status=200, content=b"", content_type="text/plain")
+        )
+        get = Mock(side_effect=ClientConnectionError("download disconnected"))
+        monkeypatch.setattr(session, "get", get)
+        _patch_client_session(monkeypatch, session)
+        provider = _FakeTokenProvider("p")
+        downloader = M365AttachmentDownloader(connections=_FakeConnections(provider))
+        context = _make_context(
+            attachments=[
+                Attachment(
+                    content_type="text/plain",
+                    content_url="https://example.org/fallback",
+                    content={"downloadUrl": "https://example.org/signed"},
+                )
+            ]
+        )
+
+        with pytest.raises(ClientConnectionError, match="download disconnected"):
+            await downloader.download_files(context)
+
+        get.assert_called_once_with("https://example.org/signed", headers={})
+        assert provider.request_count == 0
+
+    @pytest.mark.asyncio
     @pytest.mark.parametrize("validation_enabled", [False, True])
     @pytest.mark.parametrize(
         "download_url",
@@ -630,6 +665,11 @@ class TestM365AttachmentDownloaderRemoteContent:
     async def test_downloads_remote_file_using_download_url_from_content(
         self, monkeypatch, download_url, validation_enabled
     ):
+        """Prefer signed URLs without acquiring or attaching a bearer token.
+
+        Cover arbitrary HTTPS and multi-tenant Microsoft storage hosts with
+        host validation both enabled and omitted.
+        """
         response = _FakeResponse(
             status=200, content=b"file-bytes", content_type="text/plain"
         )
@@ -665,9 +705,21 @@ class TestM365AttachmentDownloaderRemoteContent:
         assert token_provider.request_count == 0
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "content",
+        [
+            {"someOtherKey": "value"},
+            {"downloadUrl": ""},
+            {"downloadUrl": None},
+            {"downloadUrl": 42},
+            {"downloadUrl": []},
+        ],
+        ids=["missing", "empty", "null", "number", "list"],
+    )
     async def test_falls_back_to_content_url_when_download_url_missing(
-        self, monkeypatch
+        self, monkeypatch, content
     ):
+        """Missing, empty, or non-string downloadUrl uses authenticated content_url."""
         response = _FakeResponse(
             status=200, content=b"file-bytes", content_type="text/plain"
         )
@@ -679,7 +731,7 @@ class TestM365AttachmentDownloaderRemoteContent:
         attachment = Attachment(
             content_type="text/plain",
             content_url="https://example.org/file.txt",
-            content={"someOtherKey": "value"},
+            content=content,
         )
         context = _make_context(attachments=[attachment])
 
@@ -687,6 +739,7 @@ class TestM365AttachmentDownloaderRemoteContent:
 
         assert len(files) == 1
         assert session.requested_urls == ["https://example.org/file.txt"]
+        assert session.request_headers == [{"Authorization": "Bearer p-token"}]
 
     @pytest.mark.asyncio
     async def test_allows_http_localhost_content_urls(self, monkeypatch):
@@ -718,6 +771,8 @@ class TestM365AttachmentDownloaderRemoteContent:
             "ftp://example.org/file.txt",
             "/relative/file.txt",
             "https:///file.txt",
+            "https://[invalid/file.txt",
+            "https://example.org:invalid/file.txt",
             "https://localhost@evil.example/file.txt",
             "https://user:password@example.org/file.txt",
         ],
@@ -725,6 +780,7 @@ class TestM365AttachmentDownloaderRemoteContent:
     async def test_rejects_invalid_pre_authorized_urls_without_fallback(
         self, monkeypatch, download_url, caplog
     ):
+        """Non-HTTPS, malformed, or userinfo-bearing signed URLs never fall back."""
         response = _FakeResponse(
             status=200, content=b"remote-bytes", content_type="text/plain"
         )
@@ -898,6 +954,38 @@ class TestM365AttachmentDownloaderRemoteContent:
 
         assert named_provider.requested == ("https://api.botframework.com", scopes)
         assert session.request_headers == [{"Authorization": "Bearer named-token"}]
+
+    @pytest.mark.asyncio
+    async def test_missing_named_provider_falls_back_to_activity_provider(
+        self, monkeypatch
+    ):
+        """An unresolved named connection falls back to the activity token provider."""
+        provider = _FakeTokenProvider("p")
+        connections = Mock(spec=Connections)
+        connections.get_connection.side_effect = ValueError("unknown connection")
+        connections.get_token_provider_from_activity.return_value = provider
+        session = _FakeSession(
+            _FakeResponse(status=200, content=b"file", content_type="text/plain")
+        )
+        _patch_client_session(monkeypatch, session)
+        downloader = M365AttachmentDownloader(
+            connections=connections, token_provider_name="missing"
+        )
+        context = _make_context(
+            attachments=[
+                Attachment(
+                    content_type="text/plain", content_url="https://example.org/file"
+                )
+            ]
+        )
+
+        assert len(await downloader.download_files(context)) == 1
+        connections.get_connection.assert_called_once_with("missing")
+        connections.get_token_provider_from_activity.assert_called_once_with(
+            context.identity, context.activity
+        )
+        assert provider.request_count == 1
+        assert session.request_headers == [{"Authorization": "Bearer p-token"}]
 
     @pytest.mark.asyncio
     async def test_raises_when_no_token_provider_can_be_resolved(self):

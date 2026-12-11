@@ -234,11 +234,15 @@ class TestOutboundHostValidator:
             "http://graph.microsoft.com/v1.0/me",
             "https://localhost/admin",
             "https://evil.trafficmanager.net/relay",
+            "https:///file",
+            "https://user@graph.microsoft.com/file",
+            "https://graph.microsoft.com:invalid/file",
             "ftp://graph.microsoft.com/file",
             None,
         ],
     )
     def test_enabled_denies_unknown_or_invalid_urls(self, url):
+        """Reject malformed URLs, disallowed schemes, and unknown hosts when enabled."""
         validator = OutboundHostValidator(enabled=True)
 
         assert validator.is_allowed(url) is False

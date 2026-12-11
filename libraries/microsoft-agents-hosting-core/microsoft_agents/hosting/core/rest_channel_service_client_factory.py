@@ -69,8 +69,8 @@ class RestChannelServiceClientFactory(ChannelServiceClientFactoryBase):
             service_url,
         )
 
-        if not context.identity:
-            raise ValueError("context.identity is required for agentic activities")
+        if not context.identity or context.identity.allow_anonymous:
+            raise PermissionError("Authenticated identity required")
 
         connection = self._connection_manager.get_token_provider(
             context.identity, service_url
@@ -87,11 +87,15 @@ class RestChannelServiceClientFactory(ChannelServiceClientFactoryBase):
 
         agent_instance_id = context.activity.get_agentic_instance_id()
         if not agent_instance_id:
-            raise ValueError("Agent instance ID is required for agentic identity role")
+            raise PermissionError(
+                "Agent instance ID is required for agentic identity role"
+            )
 
         tenant_id = context.activity.get_agentic_tenant_id()
         if not tenant_id:
-            raise ValueError("Agentic tenant ID is required for agentic activities")
+            raise PermissionError(
+                "Agentic tenant ID is required for agentic activities"
+            )
 
         if context.activity.recipient.role == RoleTypes.agentic_identity:
             token, _ = await connection.get_agentic_instance_token(
@@ -100,7 +104,7 @@ class RestChannelServiceClientFactory(ChannelServiceClientFactoryBase):
         else:
             agentic_user = context.activity.get_agentic_user()
             if not agentic_user:
-                raise ValueError("Agentic user is required for agentic user role")
+                raise PermissionError("Agentic user is required for agentic user role")
             token = await connection.get_agentic_user_token(
                 tenant_id,
                 agent_instance_id,

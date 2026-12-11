@@ -133,6 +133,8 @@ class MsalAuth(AccessTokenProviderBase):
         :param force_refresh: Whether to force a refresh of the access token.
         :return: The acquired access token as a string.
         :rtype: str
+        :raises ValueError: If the resource URL is invalid, token acquisition fails,
+            or the token expiration is missing or invalid.
         """
         access_token = await self._get_access_token(resource_url, scopes, force_refresh)
         return access_token.token
@@ -157,6 +159,8 @@ class MsalAuth(AccessTokenProviderBase):
         :param force_refresh: Whether to force a refresh of the access token.
         :return: The acquired access token as an AccessToken object.
         :rtype: AccessToken
+        :raises ValueError: If the resource URL is invalid, token acquisition fails,
+            or the token expiration is missing or invalid.
         """
         with spans.GetAccessToken(
             scopes,
@@ -217,6 +221,8 @@ class MsalAuth(AccessTokenProviderBase):
         :param scopes: The scopes for which to get the token.
         :param user_assertion: The user assertion token.
         :return: The access token as a string.
+        :raises ValueError: If the provider response has no access token.
+        :raises NotImplementedError: If the authentication type does not support OBO.
         """
         with spans.AcquireTokenOnBehalfOf(scopes):
             msal_auth_client = self._get_client()
@@ -521,6 +527,9 @@ class MsalAuth(AccessTokenProviderBase):
         :type agent_app_instance_id: str
         :return: A tuple containing the agentic instance token and the agent application token.
         :rtype: tuple[str, str]
+        :raises ValueError: If the instance ID is missing or the instance-token
+            response contains no access token.
+        :raises Exception: If the application token or instance-token result is absent.
         """
         if not agent_app_instance_id:
             raise ValueError(
@@ -615,6 +624,8 @@ class MsalAuth(AccessTokenProviderBase):
         :type scopes: list[str]
         :return: The agentic user token, or None if not found.
         :rtype: str | None
+        :raises ValueError: If the agent application instance ID or user ID is missing.
+        :raises Exception: If the prerequisite instance or application token is absent.
         """
         if not agent_app_instance_id or not agentic_user_id:
             raise ValueError(

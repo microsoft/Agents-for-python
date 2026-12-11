@@ -21,6 +21,7 @@ def _access_token_from_token_response(token_response: TokenResponse) -> AccessTo
 
     :param token_response: An instance of `TokenResponse` to convert.
     :return: An instance of `AccessToken`.
+    :raises ValueError: If the response has no token or its expiration is invalid.
     """
     if not token_response:
         raise ValueError("Failed to retrieve token")
@@ -60,6 +61,7 @@ class _CallableTokenCredential(AsyncTokenCredential):
         :param scopes: The scopes for which the access token is requested.
         :param kwargs: Additional keyword arguments to pass to the token retriever callable.
         :return: An instance of `AccessToken`.
+        :raises ValueError: If the callable returns no token or an invalid expiration.
         """
         res = await self._get_token_callable(*scopes, **kwargs)
         if not res:

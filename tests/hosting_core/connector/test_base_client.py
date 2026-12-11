@@ -115,18 +115,28 @@ class TestBaseClient:
     @pytest.mark.asyncio
     @pytest.mark.parametrize("source", ["supplied", "default", "factory"])
     @pytest.mark.parametrize("owns_client", [False, True])
+    @pytest.mark.parametrize("fails", [False, True], ids=["success", "failure"])
     async def test_context_exit_closes_only_owned_sessions(
-        self, mocker, source, owns_client
+        self, mocker, source, owns_client, fails
     ):
+        """Cover session ownership on both successful and exceptional context exits.
+
+        Only externally supplied, unowned sessions must survive the context.
+        Default and factory-created sessions are owned regardless of the flag.
+        """
         factory = mocker.Mock(side_effect=lambda args=None: ClientSession())
         supplied = ClientSession() if source == "supplied" else None
         argument = factory if source == "factory" else supplied
         client = _BaseClient(argument, owns_client=owns_client)
         try:
-            with pytest.raises(RuntimeError, match="turn failed"):
+            if fails:
+                with pytest.raises(RuntimeError, match="turn failed"):
+                    async with client:
+                        assert not client._client.closed
+                        raise RuntimeError("turn failed")
+            else:
                 async with client:
                     assert not client._client.closed
-                    raise RuntimeError("turn failed")
 
             assert client._client.closed is (source != "supplied" or owns_client)
             if source == "factory":

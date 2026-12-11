@@ -159,6 +159,29 @@ class TestUserAuthorization(TestEnv):
     # TODO -> test init
 
     @pytest.mark.asyncio
+    async def test_get_refreshed_token_requires_user_token_client(
+        self, context, user_authorization
+    ):
+        """Missing OAuth service wiring raises ValueError through the public API."""
+        context.services.get.side_effect = None
+        context.services.get.return_value = None
+
+        with pytest.raises(
+            ValueError, match="UserTokenClientBase service is not available"
+        ):
+            await user_authorization.get_refreshed_token(context)
+
+    @pytest.mark.asyncio
+    async def test_load_flow_requires_identity(self, context, user_authorization):
+        """Reject a missing identity before attempting to read its audience claim."""
+        context.identity = None
+
+        with pytest.raises(
+            ValueError, match="ClaimsIdentity is required on TurnContext"
+        ):
+            await user_authorization._load_flow(context)
+
+    @pytest.mark.asyncio
     @pytest.mark.parametrize(
         "flow_response, exchange_attempted, token_exchange_response, expected_response",
         [

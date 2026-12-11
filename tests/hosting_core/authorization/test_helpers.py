@@ -91,6 +91,8 @@ async def test_callable_token_credential_converts_token_response():
 @pytest.mark.asyncio
 @pytest.mark.parametrize("result", [None, TokenResponse()])
 async def test_callable_token_credential_rejects_missing_token(result):
+    """A callable returning no usable token preserves the ValueError contract."""
+
     async def retrieve_token(*scopes: str, **kwargs):
         return result
 
