@@ -2,11 +2,16 @@
 # Licensed under the MIT License.
 
 import uuid
+from dataclasses import replace
 
 import jwt as pyjwt
 import pytest
 
 from microsoft_agents.hosting.core import AgentAuthConfiguration
+from microsoft_agents.hosting.core.authorization.jwt import (
+    JwtConnectionSettings,
+    TokenValidationConfig,
+)
 from microsoft_agents.hosting.core.authorization.jwt.jwt_token_validator import (
     JwtTokenValidator,
 )
@@ -85,6 +90,226 @@ class TestJwtTokenValidatorAudienceAndSignature:
 
         with pytest.raises(pyjwt.ExpiredSignatureError):
             await validator.validate_token(token)
+
+
+class TestJwtTokenValidatorAllowedCallers:
+    @pytest.fixture
+    def caller_validation(self, monkeypatch):
+        private_key, public_key = generate_rsa_keypair()
+        tenant_id = "11111111-1111-1111-1111-111111111111"
+        validator = JwtTokenValidator(
+            TokenValidationConfig(
+                tenant_id=tenant_id,
+                audiences=["agent-client"],
+                allowed_callers=frozenset({"TRUSTED-CALLER"}),
+                default_jwt_settings=JwtConnectionSettings(
+                    client_id="agent-client",
+                    tenant_id=tenant_id,
+                    validate_issuer=True,
+                ),
+            )
+        )
+        _patch_signing_key(monkeypatch, validator, public_key)
+        claims = {
+            "aud": "agent-client",
+            "iss": f"https://login.microsoftonline.com/{tenant_id}/v2.0",
+            "tid": tenant_id,
+        }
+        return validator, private_key, claims
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("version, claim", [("1.0", "appid"), ("2.0", "azp")])
+    @pytest.mark.parametrize(
+        "caller, accepted",
+        [
+            ("trusted-caller", True),
+            ("TRUSTED-CALLER", True),
+            ("untrusted-caller", False),
+        ],
+    )
+    async def test_authorizes_app_only_callers_independently_of_audience(
+        self, caller_validation, caplog, version, claim, caller, accepted
+    ):
+        validator, private_key, claims = caller_validation
+        if version == "1.0":
+            claims["iss"] = f"https://sts.windows.net/{claims['tid']}/"
+        token = make_signed_jwt(private_key, {**claims, "ver": version, claim: caller})
+
+        if accepted:
+            identity = await validator.validate_token(token)
+            assert identity.claims[claim] == caller
+            assert identity.allow_anonymous is False
+        else:
+            with pytest.raises(ValueError, match=r"^Invalid caller\.$"):
+                await validator.validate_token(token)
+            assert "JWT caller not in allowed callers list." in caplog.text
+
+    @pytest.mark.asyncio
+    async def test_allowlisting_audience_does_not_authorize_an_unlisted_caller(
+        self, caller_validation
+    ):
+        validator, private_key, claims = caller_validation
+        validator = JwtTokenValidator(
+            replace(validator.config, allowed_callers=frozenset({"agent-client"}))
+        )
+        token = make_signed_jwt(private_key, {**claims, "azp": "untrusted-caller"})
+
+        with pytest.raises(ValueError):
+            await validator.validate_token(token)
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "azp, appid, accepted",
+        [
+            ("trusted-caller", "untrusted-caller", True),
+            ("untrusted-caller", "trusted-caller", False),
+            ("", "trusted-caller", False),
+        ],
+    )
+    async def test_azp_takes_precedence_over_appid(
+        self, caller_validation, azp, appid, accepted
+    ):
+        validator, private_key, claims = caller_validation
+        token = make_signed_jwt(private_key, {**claims, "azp": azp, "appid": appid})
+
+        if accepted:
+            assert (await validator.validate_token(token)).claims["azp"] == azp
+        else:
+            with pytest.raises(ValueError):
+                await validator.validate_token(token)
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "caller_claims",
+        [
+            {},
+            {"azp": None},
+            {"azp": 42},
+            {"appid": ["trusted-caller"]},
+            {"azp": {"caller": "trusted-caller"}, "appid": "trusted-caller"},
+        ],
+    )
+    async def test_rejects_missing_or_malformed_caller_claims(
+        self, caller_validation, caller_claims
+    ):
+        validator, private_key, claims = caller_validation
+        token = make_signed_jwt(private_key, {**claims, **caller_claims})
+
+        with pytest.raises(ValueError, match=r"^Invalid caller\.$"):
+            await validator.validate_token(token)
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "allowed_callers",
+        [frozenset(), frozenset({"*"}), frozenset({"trusted-caller", "*"})],
+    )
+    async def test_unrestricted_policy_accepts_tokens_without_caller_claims(
+        self, caller_validation, allowed_callers
+    ):
+        validator, private_key, claims = caller_validation
+        validator = JwtTokenValidator(
+            replace(validator.config, allowed_callers=allowed_callers)
+        )
+
+        identity = await validator.validate_token(make_signed_jwt(private_key, claims))
+
+        assert identity.allow_anonymous is False
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "issuer, authority",
+        [
+            ("https://api.botframework.com", "https://login.microsoftonline.com"),
+            ("https://api.botframework.us", "https://login.microsoftonline.us"),
+        ],
+    )
+    async def test_legacy_bot_framework_tokens_are_exempt_from_caller_policy(
+        self, caller_validation, issuer, authority
+    ):
+        validator, private_key, claims = caller_validation
+        validator = JwtTokenValidator(
+            replace(
+                validator.config,
+                default_jwt_settings=JwtConnectionSettings(
+                    client_id="agent-client",
+                    authority=authority,
+                    validate_issuer=True,
+                ),
+            )
+        )
+        token = make_signed_jwt(private_key, {**claims, "iss": issuer})
+
+        assert (await validator.validate_token(token)).claims["iss"] == issuer
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "failure, error_type",
+        [
+            ("audience", ValueError),
+            ("signature", pyjwt.InvalidSignatureError),
+            ("expiry", pyjwt.ExpiredSignatureError),
+        ],
+    )
+    async def test_bot_framework_exemption_does_not_skip_token_validation(
+        self, caller_validation, failure, error_type
+    ):
+        validator, private_key, claims = caller_validation
+        claims["iss"] = "https://api.botframework.com"
+        if failure == "audience":
+            claims["aud"] = "another-agent"
+        elif failure == "signature":
+            private_key, _ = generate_rsa_keypair()
+        elif failure == "expiry":
+            claims["exp"] = 0
+
+        with pytest.raises(error_type):
+            await validator.validate_token(make_signed_jwt(private_key, claims))
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "issuer",
+        [
+            "https://api.botframework.com/other",
+            "https://api.botframework.us/other",
+            "https://api.botframework.com.evil.example",
+        ],
+    )
+    async def test_lookalike_issuers_do_not_bypass_caller_policy(
+        self, caller_validation, issuer
+    ):
+        validator, private_key, claims = caller_validation
+        validator = JwtTokenValidator(
+            replace(
+                validator.config,
+                default_jwt_settings=JwtConnectionSettings(client_id="agent-client"),
+            )
+        )
+        token = make_signed_jwt(private_key, {**claims, "iss": issuer})
+
+        with pytest.raises(ValueError):
+            await validator.validate_token(token)
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "caller, accepted", [("trusted-caller", True), ("untrusted-caller", False)]
+    )
+    async def test_first_party_entra_issuer_does_not_bypass_caller_policy(
+        self, caller_validation, caller, accepted
+    ):
+        validator, private_key, claims = caller_validation
+        tenant_id = "d6d49420-f39b-4df7-a1dc-d59a935871db"
+        claims.update(
+            iss=f"https://login.microsoftonline.com/{tenant_id}/v2.0",
+            tid=tenant_id,
+            azp=caller,
+        )
+        token = make_signed_jwt(private_key, claims)
+
+        if accepted:
+            assert (await validator.validate_token(token)).claims["azp"] == caller
+        else:
+            with pytest.raises(ValueError):
+                await validator.validate_token(token)
 
 
 class TestJwtTokenValidatorMalformedClaimTypes:

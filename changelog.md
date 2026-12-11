@@ -2,6 +2,7 @@
 
 ## Major Features & Enhancements
 
+- **Inbound Caller Authorization**: Added optional `TokenValidationConfig.allowed_callers` to authorize Entra calling applications using case-insensitive `azp`/`appid` matching after JWT validation. Legacy public/government Bot Framework issuers are exempt from the caller check.
 - **Outbound Host Validator Configuration**: Added `OutboundHostValidator.from_config()` to bind validator settings from dictionaries or `Configuration`. (#655).
 - **Loopback HTTP Opt-In**: Added the default-off `allow_http_for_loopback` setting (`AllowHttpForLoopback` in configuration) to permit HTTP requests to allowlisted loopback hosts when `allow_private_network_addresses` is also enabled (#655).
 - **Channel Service Host Validation**: Apply configured outbound host policies to proactive conversation creation and continuation, plus connector and user-token HTTP requests, including redirects and resolved addresses.

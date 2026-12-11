@@ -167,6 +167,7 @@ class JwtTokenValidator:
             options={"verify_aud": False},
         )
 
+        iss = decoded_token.get(AuthenticationConstants.ISSUER_CLAIM)
         aud = decoded_token.get(AuthenticationConstants.AUDIENCE_CLAIM, "")
         if not self._config.validate_audience(aud):
             logger.warning("JWT audience not accepted.")
@@ -188,13 +189,33 @@ class JwtTokenValidator:
         # are unaffected, and a missing ``tid`` claim skips the check rather
         # than failing closed.
         if matched_config.validate_issuer:
-            _validate_issuer(
-                decoded_token.get(AuthenticationConstants.ISSUER_CLAIM), matched_config
-            )
+            _validate_issuer(iss, matched_config)
         _validate_tenant_binding(
-            decoded_token.get(AuthenticationConstants.ISSUER_CLAIM),
+            iss,
             decoded_token.get(AuthenticationConstants.TENANT_ID_CLAIM),
         )
+
+        if iss not in (
+            AuthenticationConstants.AGENTS_SDK_TOKEN_ISSUER,
+            AuthenticationConstants.GOV_AGENTS_SDK_TOKEN_ISSUER,
+        ):
+
+            # check if the caller is allowed according to the allowed_callers list
+            caller = decoded_token.get(
+                AuthenticationConstants.AUTHORIZED_PARTY,
+                decoded_token.get(AuthenticationConstants.APP_ID_CLAIM),
+            )
+            if self._config.allowed_callers:
+                if not caller:
+                    logger.warning("JWT caller not specified.")
+                    raise ValueError("Invalid caller.")
+                if not isinstance(caller, str):
+                    logger.warning("JWT caller is not a string.")
+                    raise ValueError("Invalid caller.")
+
+                if caller.lower() not in self._config.allowed_callers:
+                    logger.warning("JWT caller not in allowed callers list.")
+                    raise ValueError("Invalid caller.")
 
         logger.debug("JWT token validated successfully.")
         return ClaimsIdentity(decoded_token, security_token=token)

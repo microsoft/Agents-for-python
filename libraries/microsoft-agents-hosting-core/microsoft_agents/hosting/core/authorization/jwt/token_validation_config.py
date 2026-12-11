@@ -69,6 +69,20 @@ class TokenValidationConfig(_Configurable):
     anonymous_allowed: bool = False
     default_jwt_settings: JwtConnectionSettings | None = None
     connections: dict[str, JwtConnectionSettings] = field(default_factory=dict)
+    allowed_callers: frozenset[str] = field(default_factory=frozenset)
+
+    def __post_init__(self):
+        """Normalize the caller policy for bound and programmatic settings.
+
+        Store application IDs in a lowercase frozenset for immutable,
+        case-insensitive matching. An exact ``"*"`` entry makes the policy
+        unrestricted, represented by an empty frozenset, matching .NET.
+        ``object.__setattr__`` initializes this field on the frozen dataclass.
+        """
+        callers = frozenset(caller.lower() for caller in self.allowed_callers)
+        object.__setattr__(
+            self, "allowed_callers", frozenset() if "*" in callers else callers
+        )
 
     @classmethod
     def _from_config(cls, configuration: Configuration) -> TokenValidationConfig:
@@ -109,12 +123,30 @@ class TokenValidationConfig(_Configurable):
         if default_jwt_settings is not None and anonymous_allowed is None:
             anonymous_allowed = default_jwt_settings.anonymous_allowed
 
+        allowed_callers = token_validation.get(legpath("allowed_callers"), default=[])
+        if allowed_callers is None or allowed_callers == "":
+            allowed_callers = []
+        if isinstance(allowed_callers, str):
+            if allowed_callers == "*":
+                allowed_callers = []
+            else:
+                allowed_callers = [allowed_callers]
+        elif not isinstance(allowed_callers, list):
+            raise ValueError("Invalid type for allowed_callers; expected str or list.")
+
+        for caller in allowed_callers:
+            if not isinstance(caller, str):
+                raise ValueError(
+                    "Invalid type for allowed_callers; expected list of strings."
+                )
+
         return cls(
             tenant_id=tenant_id,
             audiences=audiences,
             connections=connections,
             default_jwt_settings=default_jwt_settings,
             anonymous_allowed=anonymous_allowed or False,
+            allowed_callers=frozenset(allowed_callers),
         )
 
     def validate_audience(self, aud: Any) -> bool:

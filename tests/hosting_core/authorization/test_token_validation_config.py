@@ -54,11 +54,13 @@ def test_scoped_policy_and_bound_settings_initialization(source):
         "audiences": "explicit-client other-client",
         "tenant_id": "explicit-tenant",
         "anonymous_allowed": "true",
+        "allowed_callers": ["TRUSTED-CALLER"],
     }
     bound = TokenValidationConfig(
         audiences=["explicit-client", "other-client"],
         tenant_id="explicit-tenant",
         anonymous_allowed=True,
+        allowed_callers=frozenset({"trusted-caller"}),
     )
     if source == "mapping":
         policy = TokenValidationConfig.from_config(values)
@@ -73,6 +75,59 @@ def test_scoped_policy_and_bound_settings_initialization(source):
     assert policy == bound
     if source == "bound":
         assert policy is bound
+
+
+@pytest.mark.parametrize(
+    "values, expected",
+    [
+        ({}, frozenset()),
+        ({"allowed_callers": None}, frozenset()),
+        ({"allowed_callers": []}, frozenset()),
+        ({"allowed_callers": "*"}, frozenset()),
+        ({"allowed_callers": ["TRUSTED-CALLER", "*"]}, frozenset()),
+        ({"allowed_callers": "TRUSTED-CALLER"}, frozenset({"trusted-caller"})),
+        ({"allowed_callers": [" * "]}, frozenset({" * "})),
+    ],
+)
+def test_allowed_callers_binding_preserves_unrestricted_and_exact_wildcard_semantics(
+    values, expected
+):
+    policy = TokenValidationConfig.from_config(_root(**values))
+
+    assert policy.allowed_callers == expected
+
+
+def test_allowed_callers_binding_does_not_mutate_source_configuration():
+    config = _root(allowed_callers=["CALLER-A", "caller-a", "CALLER-B"])
+    source_callers = config["token_validation"]["allowed_callers"]
+
+    policy = TokenValidationConfig.from_config(config)
+    assert source_callers == ["CALLER-A", "caller-a", "CALLER-B"]
+    source_callers.clear()
+
+    assert policy.allowed_callers == frozenset({"caller-a", "caller-b"})
+
+
+@pytest.mark.parametrize(
+    "settings",
+    [
+        {"TOKENVALIDATION__ALLOWEDCALLERS": "TRUSTED-CALLER"},
+        {
+            "TOKENVALIDATION__ALLOWED_CALLERS__0": "TRUSTED-CALLER",
+            "TOKENVALIDATION__ALLOWED_CALLERS__1": "trusted-caller",
+        },
+    ],
+)
+def test_environment_allowed_callers_bind_scalar_and_indexed_values(settings):
+    policy = TokenValidationConfig.from_config(load_configuration_from_env(settings))
+
+    assert policy.allowed_callers == frozenset({"trusted-caller"})
+
+
+@pytest.mark.parametrize("value", [42, {"caller": "trusted"}, ["trusted", 42]])
+def test_allowed_callers_binding_rejects_invalid_types(value):
+    with pytest.raises(ValueError, match="Invalid type for allowed_callers"):
+        TokenValidationConfig.from_config(_root(allowed_callers=value))
 
 
 @pytest.mark.parametrize(
