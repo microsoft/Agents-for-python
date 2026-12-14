@@ -667,14 +667,14 @@ class TestM365AttachmentDownloaderRemoteContent:
     ):
         """Prefer signed URLs without acquiring or attaching a bearer token.
 
-        Cover arbitrary HTTPS and multi-tenant Microsoft storage hosts with
-        host validation both enabled and omitted.
+        Cover arbitrary HTTPS and explicitly allowed customer storage hosts
+        with host validation both enabled and omitted.
         """
         response = _FakeResponse(
             status=200, content=b"file-bytes", content_type="text/plain"
         )
         validator = (
-            OutboundHostValidator(enabled=True, hosts=["example.org"])
+            OutboundHostValidator(enabled=True, hosts=[URL(download_url).host])
             if validation_enabled
             else None
         )
@@ -703,6 +703,48 @@ class TestM365AttachmentDownloaderRemoteContent:
         assert session.requested_urls == [download_url]
         assert session.request_headers == [{}]
         assert token_provider.request_count == 0
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("pre_authorized", [False, True])
+    @pytest.mark.parametrize(
+        "download_url",
+        [
+            "https://external-tenant.blob.core.windows.net/file.txt",
+            "https://external-tenant.sharepoint.com/file.txt",
+        ],
+        ids=["azure-blob", "sharepoint"],
+    )
+    async def test_default_host_policy_rejects_customer_storage_downloads(
+        self, monkeypatch, download_url, pre_authorized
+    ):
+        validator = OutboundHostValidator(enabled=True)
+        session = _FakeSession(
+            _FakeResponse(status=200, content=b"file", content_type="text/plain"),
+            validator=validator,
+        )
+        monkeypatch.setattr(validator, "client", lambda kwargs: session)
+        provider = _FakeTokenProvider("p")
+        downloader = M365AttachmentDownloader(
+            connections=_FakeConnections(provider), host_validator=validator
+        )
+        attachment = Attachment(
+            content_type="text/plain",
+            content_url=(
+                "https://graph.microsoft.com/fallback"
+                if pre_authorized
+                else download_url
+            ),
+            content={"downloadUrl": download_url} if pre_authorized else None,
+        )
+
+        assert (
+            await downloader.download_files(_make_context(attachments=[attachment]))
+            == []
+        )
+        assert session.requested_urls == []
+        assert session.request_headers == []
+        if pre_authorized:
+            assert provider.request_count == 0
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize(
