@@ -34,9 +34,7 @@ _DEFAULT_MICROSOFT_HOSTS = [
     "teams.microsoft.com",
     "teams.microsoft.us",
     "graph.microsoft.com",  # Microsoft Graph
-    "sharepoint.com",  # Sharepoint / OneDrive hosted attachments
     "svc.ms",  # Teams attachment CDN
-    "blob.core.windows.net",  # Azure Blob Storage / Attachment Management Service
 ]
 
 _ALLOWED_CLIENT_SESSION_KWARGS = frozenset(

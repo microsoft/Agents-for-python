@@ -213,9 +213,7 @@ class TestOutboundHostValidator:
         [
             "https://smba.trafficmanager.net/teams/",
             "https://graph.microsoft.com/v1.0/me",
-            "https://contoso.sharepoint.com/file",
             "https://foo.svc.ms/download",
-            "https://account.blob.core.windows.net/container/blob",
             "https://webchat.botframework.com/callback",
         ],
     )
@@ -228,6 +226,8 @@ class TestOutboundHostValidator:
         "url",
         [
             "https://evil.example.com/relay",
+            "https://contoso.sharepoint.com/file",
+            "https://account.blob.core.windows.net/container/blob",
             "https://169.254.169.254/latest/meta-data",
             "https://internal-test.local:8443/secret",
             "http://localhost/admin",
@@ -246,6 +246,19 @@ class TestOutboundHostValidator:
         validator = OutboundHostValidator(enabled=True)
 
         assert validator.is_allowed(url) is False
+
+    @pytest.mark.parametrize(
+        "host, other_tenant",
+        [
+            ("contoso.sharepoint.com", "other.sharepoint.com"),
+            ("account.blob.core.windows.net", "other.blob.core.windows.net"),
+        ],
+    )
+    def test_customer_storage_hosts_require_explicit_opt_in(self, host, other_tenant):
+        validator = OutboundHostValidator(hosts=[host])
+
+        assert validator.is_allowed(f"https://{host}/file") is True
+        assert validator.is_allowed(f"https://{other_tenant}/file") is False
 
     @pytest.mark.parametrize(
         "configured_host",
