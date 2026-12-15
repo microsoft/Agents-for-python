@@ -203,7 +203,7 @@ class JwtTokenValidator:
             # check if the caller is allowed according to the allowed_callers list
             caller = decoded_token.get(
                 AuthenticationConstants.AUTHORIZED_PARTY,
-                decoded_token.get(AuthenticationConstants.APP_ID_CLAIM),
+                decoded_token.get(AuthenticationConstants.APP_ID_CLAIM, None),
             )
             if self._config.allowed_callers:
                 if not caller:

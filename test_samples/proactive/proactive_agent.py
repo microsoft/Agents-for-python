@@ -45,6 +45,7 @@ from microsoft_agents.hosting.core import (
     AgentApplication,
     MemoryStorage,
     MessageFactory,
+    OutboundHostValidator,
     TurnContext,
     TurnState,
 )
@@ -63,7 +64,10 @@ agents_sdk_config = load_configuration_from_env(environ)
 
 STORAGE = MemoryStorage()
 CONNECTION_MANAGER = MsalConnectionManager(config=agents_sdk_config)
-ADAPTER = CloudAdapter(connection_manager=CONNECTION_MANAGER)
+HOST_VALIDATOR = OutboundHostValidator.from_config(agents_sdk_config)
+ADAPTER = CloudAdapter(
+    connection_manager=CONNECTION_MANAGER, host_validator=HOST_VALIDATOR
+)
 
 # Authorization is built from agents_sdk_config so the "me" handler
 # defined in the env file is automatically registered.
