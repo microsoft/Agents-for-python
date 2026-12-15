@@ -1,6 +1,6 @@
 # Proactive Agent Sample
 
-Demonstrates how`AgentApplication.proactive` enables proactive messaging entirely through the
+Demonstrates how `AgentApplication.proactive` enables proactive messaging entirely through the
 standard bot messaging endpoint — no separate HTTP trigger endpoint is needed
 for in-conversation proactive flows.
 
@@ -28,8 +28,28 @@ for in-conversation proactive flows.
 
 ```bash
 cp env.TEMPLATE .env
-# Fill in CLIENT_ID, CLIENT_SECRET, TENANT_ID, and the OAuth connection name
+# Fill in CLIENTID, CLIENTSECRET, TENANTID, and the OAuth connection name
 ```
+
+Alternatively, copy `extended_env.TEMPLATE` to `.env` to enable the default
+Microsoft host allowlist and allow all callers (JWT validation still applies).
+The adapter explicitly uses the configured validator for outbound and proactive
+operations. The original template leaves outbound validation disabled.
+
+The default list contains specific service hosts, not all Microsoft domains.
+Add any other required channel hosts using `OUTBOUNDHOSTVALIDATOR__HOSTS__0`
+and subsequent indices. `TOKENVALIDATION__ALLOWEDCALLERS=*` permits all calling
+applications without bypassing JWT validation; replace it with the intended
+calling application IDs when restricting callers.
+
+Proactive messaging is enabled in code with `ProactiveOptions()`, not through a
+separate environment section. Conversation addressing comes from incoming
+activities and stored references. The service connection provides agent
+credentials; the `ME` OAuth handler supports the sign-in and `-c` examples.
+
+The sample uses `MemoryStorage`: stored conversation references and OAuth state
+are lost when the process restarts. Store the conversation again with `-s`
+after a restart.
 
 Install dependencies (from the repo root with the venv active):
 
@@ -82,6 +102,9 @@ All commands go through the standard `POST /api/messages` endpoint.
 For **external** triggers (schedulers, webhooks). Requires the conversation to
 have been stored with `-s` first.
 
+The app's JWT middleware also applies to this endpoint. When authentication is
+required, supply a bearer token accepted by the configured token validator.
+
 ```json
 {
   "conversationId": "<id printed by -s>",
@@ -92,10 +115,15 @@ have been stored with `-s` first.
 ```bash
 curl -X POST http://localhost:3978/api/proactive/notify \
      -H "Content-Type: application/json" \
+     -H "Authorization: Bearer <valid-token>" \
      -d '{"conversationId":"<id>","message":"Hello!"}'
 ```
 
 ## How it works
+
+Proactive continuations load/save state and optionally check OAuth before
+running the supplied handler. They do not automatically run the normal incoming
+activity routing or attachment-download stage.
 
 ### `-signin` — OAuth sign-in
 

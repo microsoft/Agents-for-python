@@ -2,9 +2,9 @@
 
 This sample agent demonstrates how to send and receive attachments:
 
-- **Inline attachments** - an image embedded directly in the activity as a base64 data URI.
-- **Internet attachments** - an image referenced by an external HTTP(S) URL.
-- **Uploaded attachments** (Microsoft Teams only) - an image uploaded to the channel via the connector client and referenced by its attachment URI.
+- **Inline attachments (option 1)** - an image embedded directly in the activity as a base64 data URI.
+- **Internet attachments (option 2)** - an image URL sent to the channel/client to display; the agent does not download the image.
+- **Uploaded attachments (option 3, Microsoft Teams only)** - an image uploaded to the channel via the connector client and referenced by its attachment URI.
 - **Incoming attachments** - files sent by the user are automatically downloaded (via `AttachmentDownloader` and `M365AttachmentDownloader`) and echoed back as an inline attachment.
 
 ## Setup
@@ -25,6 +25,28 @@ This sample agent demonstrates how to send and receive attachments:
 3. **Configure environment variables:**
    - Copy `env.TEMPLATE` to `.env`
    - Fill in the required configuration values (`CLIENTID`, `CLIENTSECRET`, `TENANTID`)
+
+Both `env.TEMPLATE` and `extended_env.TEMPLATE` currently enable outbound
+validation with the default Microsoft hosts and allow all calling applications
+(`TOKENVALIDATION__ALLOWEDCALLERS=*`; JWT validation still applies).
+The adapter and both downloaders explicitly share the configured validator.
+Explicitly add any other required download hosts, including tenant-specific
+SharePoint or Azure Blob hosts, using `OUTBOUNDHOSTVALIDATOR__HOSTS__0` and
+subsequent indices. The defaults are a specific service-host list, not all
+Microsoft-owned domains.
+
+## What outbound validation covers
+
+Incoming attachments are downloaded by `AgentApplication` before the message
+handler runs and become available in `state.temp.input_files`. The sample echoes
+the first downloaded file back inline. To exercise download validation, send an
+attachment to the agent through a connected channel.
+
+Option 2 only sends a URL in an outgoing activity. The channel/client fetches
+the image, so the agent's validator does not check that image URL. Adapter
+validation still applies to the channel endpoint used to send the activity.
+Proactive sends follow the same distinction; sending a URL is not a server-side
+download.
 
 ## Running the sample
 

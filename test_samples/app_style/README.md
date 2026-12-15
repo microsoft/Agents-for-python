@@ -1,6 +1,36 @@
 # App-style samples
 
-This folder contains end-to-end samples that resemble production “app-style” experiences built on the Microsoft 365 Agents Python SDK. The new proactive messaging sample shows how to start a Microsoft Teams conversation or send a proactive message to an existing one.
+This folder contains app-style aiohttp samples for echo, authorization, Copilot Studio, and streaming using the Microsoft 365 Agents Python SDK.
+
+## Setup
+
+Follow the [common sample setup](../README.md#common-setup), then run these agents
+from `test_samples\app_style`. Copy either `env.TEMPLATE` or
+`extended_env.TEMPLATE` to `.env` and configure the service connection's
+`CLIENTID`, `CLIENTSECRET`, and `TENANTID`. Configure the OAuth handlers needed
+by the selected sample as well.
+
+| Sample | Run | Purpose |
+| --- | --- | --- |
+| Empty | `python empty_agent.py` | Basic echo agent with transcript logging. |
+| Authorization | `python authorization_agent.py` | Graph, GitHub, and Copilot Studio OAuth handlers. |
+| Copilot Studio bridge | `python mcs_agent.py` | Relay channel messages to a Copilot Studio agent using delegated authentication. |
+| Streaming | `python streaming_agent.py` | Stream a response back to the channel. |
+
+### Outbound host and caller validation
+
+Copy `extended_env.TEMPLATE` to `.env` to enable the default Microsoft host
+allowlist and allow all calling applications (JWT validation still applies).
+Each sample explicitly passes the configured validator to its adapter.
+The original `env.TEMPLATE` leaves outbound validation disabled.
+
+The default list contains specific service hosts, not every Microsoft-owned
+domain. Add other required hosts using `OUTBOUNDHOSTVALIDATOR__HOSTS__0` and
+subsequent indices. This wiring covers adapter/channel requests, not unrelated
+HTTP calls made by application code or the Copilot Studio client.
+
+`TOKENVALIDATION__ALLOWEDCALLERS=*` does not bypass JWT validation. Replace `*`
+with the intended calling application IDs to restrict callers.
 
 ## Authorization sample
 
@@ -17,43 +47,30 @@ callbacks and verification codes. `login` signs in to Graph and GitHub. `status`
 does not start sign-in, and `logout` signs out of all three handlers. `prs` lists
 open pull requests from `octocat/Hello-World`.
 
+## Copilot Studio bridge sample
+
+`mcs_agent.py` is a hosted agent, unlike the standalone
+[Copilot Studio console client](../copilot_studio_client_sample/app.py). It uses
+the `MCS` OAuth handler and an on-behalf-of exchange for the Power Platform API,
+then keeps the Copilot Studio conversation ID in conversation state.
+`/logout` signs out of the `MCS` handler.
+
+Configure the `MCS` OAuth handler and its OBO connection in the template, plus
+these custom settings:
+
+| Setting | Meaning |
+| --- | --- |
+| `COPILOTSTUDIOAGENT__ENVIRONMENTID` | Power Platform environment ID. |
+| `COPILOTSTUDIOAGENT__SCHEMANAME` | Copilot Studio agent schema name. |
+| `COPILOTSTUDIOAGENT__TENANTID` | Microsoft Entra tenant ID. |
+| `COPILOTSTUDIOAGENT__AGENTAPPID` | Application ID required by the sample's connection settings. |
+
+The sample reads this custom section separately because the SDK configuration
+loader retains only recognized SDK sections. Its `MemoryStorage` keeps
+conversation state only until the process restarts.
+
 ## Proactive messaging sample
 
-`proactive_messaging_agent.py` hosts two HTTP endpoints:
-
-- `POST /api/createconversation` – creates a new 1:1 Teams conversation with a user and optionally sends an initial message.
-- `POST /api/sendmessage` – sends another proactive message to an existing conversation id.
-
-### Prerequisites
-
-1. Python 3.11 or later.
-2. Install the Agents Python SDK packages (for example by running `pip install -e libraries/microsoft-agents-*`).
-3. A published Copilot Studio agent configured for Teams with application (client) ID, client secret, and tenant ID.
-
-### Configure environment variables
-
-1. Copy `env.TEMPLATE` to `.env` if you have not already.
-2. Populate the connection settings used to acquire tokens:
-   - `CONNECTIONS__SERVICE_CONNECTION__SETTINGS__CLIENTID`
-   - `CONNECTIONS__SERVICE_CONNECTION__SETTINGS__CLIENTSECRET`
-   - `CONNECTIONS__SERVICE_CONNECTION__SETTINGS__TENANTID`
-3. Add the proactive messaging settings from the template (bot id, agent id, tenant id, service URL, etc.). Optionally set `PROACTIVEMESSAGING__USERAADOBJECTID` to provide a default recipient.
-4. Leave `TOKENVALIDATION__ENABLED=false` for local testing. Set it to `true` and supply a valid bearer token when calling the APIs if you need auth checks.
-
-### Run the sample
-
-```pwsh
-python proactive_messaging_agent.py
-```
-
-The server listens on `http://localhost:5199` by default. Use the following helper commands to exercise the endpoints (replace the sample values with your own IDs):
-
-```pwsh
-# Create a new conversation (returns conversationId)
-Invoke-RestMethod -Method POST -Uri "http://localhost:5199/api/createconversation" -ContentType "application/json" -Body (@{ Message = "Hello from proactive sample"; UserAadObjectId = "00000000-0000-0000-0000-000000000123" } | ConvertTo-Json)
-
-# Send another proactive message
-Invoke-RestMethod -Method POST -Uri "http://localhost:5199/api/sendmessage" -ContentType "application/json" -Body (@{ ConversationId = "<conversation-id>"; Message = "Second proactive ping" } | ConvertTo-Json)
-```
-
-When `TOKENVALIDATION__ENABLED` is `true`, add an `Authorization: Bearer <token>` header to each call. The proactive endpoints will respond with JSON payloads describing success or validation errors.
+See the [dedicated proactive sample](../proactive/README.md) for conversation
+storage, continuation, OAuth, and externally triggered notifications using
+`AgentApplication.proactive`.

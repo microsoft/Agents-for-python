@@ -1,7 +1,6 @@
 # Copyright (c) Microsoft Corporation. All rights reserved.
 # Licensed under the MIT License.
 
-import logging
 from os import environ, path
 from dotenv import load_dotenv
 from microsoft_agents.activity import load_configuration_from_env
@@ -13,6 +12,7 @@ from microsoft_agents.hosting.core import (
     TurnState,
     TurnContext,
     MemoryStorage,
+    OutboundHostValidator,
 )
 from microsoft_agents.hosting.core.storage import (
     ConsoleTranscriptLogger,
@@ -29,7 +29,10 @@ agents_sdk_config = load_configuration_from_env(environ)
 
 STORAGE = MemoryStorage()
 CONNECTION_MANAGER = MsalConnectionManager(config=agents_sdk_config)
-ADAPTER = CloudAdapter(connection_manager=CONNECTION_MANAGER)
+HOST_VALIDATOR = OutboundHostValidator.from_config(agents_sdk_config)
+ADAPTER = CloudAdapter(
+    connection_manager=CONNECTION_MANAGER, host_validator=HOST_VALIDATOR
+)
 ADAPTER.use(TranscriptLoggerMiddleware(ConsoleTranscriptLogger()))
 
 AUTHORIZATION = Authorization(STORAGE, CONNECTION_MANAGER, config=agents_sdk_config)

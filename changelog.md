@@ -10,6 +10,91 @@
 - **Loopback HTTP Opt-In**: Added the default-off `allow_http_for_loopback` setting (`AllowHttpForLoopback` in configuration) to permit HTTP requests to allowlisted loopback hosts when `allow_private_network_addresses` is also enabled (#655).
 - **Channel Service Host Validation**: Apply configured outbound host policies to proactive conversation creation and continuation, plus connector and user-token HTTP requests, including redirects and resolved addresses. Restrictions remain opt-in (#674).
 
+## Configuration
+
+The following FastAPI example demonstrates the new configuration system, with a
+focus on `OutboundHostValidator` and JWT validation settings. The snippets are
+consecutive parts of one file. Once a component has bound its settings, later
+configuration changes do not automatically update that instance.
+
+### JWT Middleware
+
+```python
+from fastapi import FastAPI, Request
+
+from microsoft_agents.activity import load_configuration_from_env
+from microsoft_agents.authentication.msal import MsalConnectionManager
+from microsoft_agents.hosting.core import (
+    AgentApplication,
+    MemoryStorage,
+    OutboundHostValidator,
+)
+from microsoft_agents.hosting.core.app import AttachmentDownloader
+from microsoft_agents.hosting.fastapi import (
+    CloudAdapter,
+    JwtAuthorizationMiddleware,
+    start_agent_process,
+)
+
+# load_configuration_from_env accepts a dict or os.environ and returns
+# an application-root Configuration compatible with the SDK components.
+config = load_configuration_from_env({
+    "Connections": {
+        "SERVICE_CONNECTION": {
+            "Settings": {
+                "ClientId": "<agent-client-id>",
+                "ClientSecret": "<client-secret>",
+                "TenantId": "<tenant-id>",
+            },
+        },
+    },
+    "TokenValidation": {
+        "AnonymousAllowed": False,
+        "AllowedCallers": ["<trusted-caller-client-id>"],
+    },
+})
+
+app = FastAPI()
+app.state.agent_configuration = config
+app.add_middleware(JwtAuthorizationMiddleware)
+```
+
+The middleware applies to all HTTP routes. `AllowedCallers` restricts Entra
+calling application IDs after JWT validation; `"*"` leaves callers unrestricted
+without disabling JWT validation. The service connection's `ClientId` supplies
+the accepted audience by default.
+
+### Outbound Validation and Attachment Downloads
+
+```python
+config["OutboundHostValidator"] = {
+    "Enabled": True,
+    "IncludeDefaultMicrosoftHosts": True,
+    "AllowPrivateNetworkAddresses": False,
+    "AllowHttpForLoopback": False,
+    "Hosts": ["files.example.com"],
+}
+
+connections = MsalConnectionManager(config=config)
+host_validator = OutboundHostValidator.from_config(config)
+adapter = CloudAdapter(
+    connection_manager=connections,
+    host_validator=host_validator,
+)
+attachment_downloader = AttachmentDownloader(host_validator=host_validator)
+
+agent = AgentApplication(
+    connection_manager=connections,
+    storage=MemoryStorage(),
+    file_downloaders=[attachment_downloader],
+)
+
+
+@app.post("/api/messages")
+async def messages(request: Request):
+    return await start_agent_process(request, agent, adapter)
+```
+
 ## Breaking Changes
 
 - **Proactive Validation**: Proactive delivery now requires an authenticated identity with an incoming audience (`aud` or `appid`) and complete continuation references. Invalid requests are rejected before creating clients or running callbacks (#674).
@@ -22,6 +107,15 @@
 - **Service URL Binding**: Compare scheme, host, and effective port between the verified JWT `serviceurl` claim and Activity service URL; reject mismatches when outbound validation is enabled (#655).
 - **Outbound Host Validator Configuration**: Configured hosts now enable validation when `Enabled` is omitted, matching direct construction. Explicit `Enabled: false` remains respected (#678).
 - **Agentic Authentication**: Reject anonymous identities before resolving agentic token providers (#678).
+
+---
+
+## Samples
+
+- **Extended Configuration Templates**: Added `extended_env.TEMPLATE` to the app-style, handling-attachments, and proactive samples, with explicit outbound-validator wiring and caller authorization settings.
+- **Proactive Sample Cleanup**: Removed the duplicate app-style proactive echo agent and unused proactive environment settings; documented the dedicated sample's configuration, stored references, and notification endpoint.
+- **Copilot Studio Bridge**: Fixed custom environment configuration loading, MCS logout, callback typing, and missing-text handling; clarified how the hosted bridge differs from the standalone console client.
+- **Attachment Documentation**: Clarified incoming downloads versus outgoing attachment URLs and the scope of outbound host validation.
 
 ---
 
