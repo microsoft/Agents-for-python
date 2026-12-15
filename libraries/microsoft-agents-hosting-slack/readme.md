@@ -15,7 +15,7 @@ handlers, direct Slack Web API calls, and streaming responses.
   </tr>
   <tr>
     <td>1.11.0</td>
-    <td>2026-12-14</td>
+    <td>2026-12-15</td>
     <td>
       <a href="https://github.com/microsoft/Agents-for-python/blob/main/changelog.md#microsoft-365-agents-sdk-for-python---release-notes-v1110">
         1.11.0 Release Notes

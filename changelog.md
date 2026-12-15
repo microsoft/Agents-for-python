@@ -1,6 +1,6 @@
 # Microsoft 365 Agents SDK for Python - Release Notes v1.11.0
 
-**Release Date:** 2026-12-14
+**Release Date:** 2026-12-15
 **Previous Version:** 1.10.0 (Released 2026-11-19)
 
 ## Major Features & Enhancements
