@@ -26,6 +26,7 @@ from microsoft_agents.hosting.core import (
     MemoryStorage,
     MessageFactory,
     ConnectorClientBase,
+    OutboundHostValidator,
 )
 from microsoft_agents.hosting.core.app._input.attachment_downloader import (
     AttachmentDownloader,
@@ -42,20 +43,25 @@ from microsoft_agents.hosting.fastapi import CloudAdapter
 
 load_dotenv()
 
-agents_sdk_config = load_configuration_from_env(os.environ)
+config = load_configuration_from_env(os.environ)
 
 STORAGE = MemoryStorage()
-CONNECTION_MANAGER = MsalConnectionManager(config=agents_sdk_config)
-ADAPTER = CloudAdapter(connection_manager=CONNECTION_MANAGER)
-AUTHORIZATION = Authorization(STORAGE, CONNECTION_MANAGER, config=agents_sdk_config)
+CONNECTION_MANAGER = MsalConnectionManager(config=config)
+HOST_VALIDATOR = OutboundHostValidator.from_config(config)
+ADAPTER = CloudAdapter(
+    connection_manager=CONNECTION_MANAGER, host_validator=HOST_VALIDATOR
+)
+AUTHORIZATION = Authorization(STORAGE, CONNECTION_MANAGER, config=config)
 
 AGENT_APP = AgentApplication[TurnState](
     storage=STORAGE,
     adapter=ADAPTER,
     authorization=AUTHORIZATION,
     file_downloaders=[
-        AttachmentDownloader(),
-        M365AttachmentDownloader(connections=CONNECTION_MANAGER),
+        AttachmentDownloader(host_validator=HOST_VALIDATOR),
+        M365AttachmentDownloader(
+            connections=CONNECTION_MANAGER, host_validator=HOST_VALIDATOR
+        ),
     ],
 )
 

@@ -13,6 +13,7 @@ from microsoft_agents.hosting.core import (
     AgentApplication,
     TurnState,
     ConversationState,
+    OutboundHostValidator,
 )
 from microsoft_agents.activity import (
     load_configuration_from_env,
@@ -39,7 +40,10 @@ agents_sdk_config = load_configuration_from_env(environ)
 # Create storage and connection manager
 STORAGE = MemoryStorage()
 CONNECTION_MANAGER = MsalConnectionManager(config=agents_sdk_config)
-ADAPTER = CloudAdapter(connection_manager=CONNECTION_MANAGER)
+HOST_VALIDATOR = OutboundHostValidator.from_config(agents_sdk_config)
+ADAPTER = CloudAdapter(
+    connection_manager=CONNECTION_MANAGER, host_validator=HOST_VALIDATOR
+)
 AUTHORIZATION = Authorization(STORAGE, CONNECTION_MANAGER, config=agents_sdk_config)
 
 
@@ -56,8 +60,8 @@ class McsConnectionSettings(ConnectionSettings):
             raise ValueError("Tenant ID must be provided")
 
         super().__init__(
-            environment_id=config.get_str("ENVIRONMENTID", default=None),
-            agent_identifier=config.get_str("SCHEMANAME", default=None),
+            environment_id=config.get_str("ENVIRONMENTID", default=""),
+            agent_identifier=config.get_str("SCHEMANAME", default=""),
             cloud=PowerPlatformCloud[config.get_str("CLOUD", default="UNKNOWN")],
             copilot_agent_type=AgentType[
                 config.get_str("COPILOTAGENTTYPE", default="PUBLISHED")
@@ -73,7 +77,7 @@ AGENT_APP = AgentApplication[TurnState](storage=STORAGE, authorization=AUTHORIZA
 
 
 @AGENT_APP.conversation_update("membersAdded")
-async def status(context: TurnContext, state: TurnState) -> None:
+async def status(context: TurnContext, _state: TurnState) -> None:
     await context.send_activity(
         MessageFactory.text("Welcome to the MCS Agent demo!, ready to chat with MCS!")
     )
@@ -81,15 +85,15 @@ async def status(context: TurnContext, state: TurnState) -> None:
 
 @AGENT_APP.on_sign_in_success
 async def signin_success(
-    context: TurnContext, state: TurnState, handler_id: str = None
+    context: TurnContext, _state: TurnState, _handler_id: str | None = None
 ) -> None:
     await context.send_activity(MessageFactory.text("User signed in successfully"))
 
 
 @AGENT_APP.message("/logout")
-async def sign_out(context: TurnContext, state: TurnState) -> None:
+async def sign_out(context: TurnContext, _state: TurnState) -> None:
     if AGENT_APP.auth:
-        await AGENT_APP.auth.sign_out(context, state)
+        await AGENT_APP.auth.sign_out(context, "MCS")
     await context.send_activity(MessageFactory.text("User signed out"))
 
 
@@ -101,6 +105,11 @@ async def message(context: TurnContext, state: TurnState) -> None:
 async def _handle_message(context: TurnContext, state: TurnState) -> None:
     """Handle incoming messages with MCS integration"""
 
+    text = context.activity.text
+    if not text:
+        await context.send_activity(MessageFactory.text("Please send a text message."))
+        return
+
     # Get conversation ID from state
     conversation_id = state.get_value(
         ConversationState.CONTEXT_SERVICE_KEY + ".conversation_id", target_cls=str
@@ -108,7 +117,7 @@ async def _handle_message(context: TurnContext, state: TurnState) -> None:
 
     # Get OBO token for Power Platform API
     if not AGENT_APP.auth:
-        await _status(context, state)
+        await _status(context)
         return
 
     try:
@@ -117,28 +126,17 @@ async def _handle_message(context: TurnContext, state: TurnState) -> None:
         )
 
         if not obo_token or not obo_token.token:
-            await _status(context, state)
+            await _status(context)
             return
 
         # Create CopilotClient
         copilot_client = _create_client(obo_token.token)
 
         if not conversation_id:
-            # Start new conversation
-            async for activity in copilot_client.start_conversation():
-                if activity.type == ActivityTypes.message:
-                    await context.send_activity(MessageFactory.text(activity.text))
-                    if activity.conversation and activity.conversation.id:
-                        state.set_value(
-                            ConversationState.CONTEXT_SERVICE_KEY + ".conversation_id",
-                            activity.conversation.id,
-                        )
-                        await state.save(context)
+            await _start_conversation(context, state, copilot_client)
         else:
             # Continue existing conversation
-            async for activity in copilot_client.ask_question(
-                context.activity.text, conversation_id
-            ):
+            async for activity in copilot_client.ask_question(text, conversation_id):
                 print(f"Received activity: {activity.type}, {activity.text}")
 
                 if activity.type == ActivityTypes.message:
@@ -154,7 +152,22 @@ async def _handle_message(context: TurnContext, state: TurnState) -> None:
         )
 
 
-async def _status(context: TurnContext, state: TurnState) -> None:
+async def _start_conversation(
+    context: TurnContext, state: TurnState, client: CopilotClient
+) -> None:
+    async for activity in client.start_conversation():
+        if activity.type == ActivityTypes.message:
+            if activity.text is not None:
+                await context.send_activity(MessageFactory.text(activity.text))
+            if activity.conversation and activity.conversation.id:
+                state.set_value(
+                    ConversationState.CONTEXT_SERVICE_KEY + ".conversation_id",
+                    activity.conversation.id,
+                )
+                await state.save(context)
+
+
+async def _status(context: TurnContext) -> None:
     """Send status message when not authenticated"""
     await context.send_activity(
         MessageFactory.text("Welcome to the MCS Agent demo!, ready to chat with MCS!")
@@ -163,8 +176,15 @@ async def _status(context: TurnContext, state: TurnState) -> None:
 
 def _create_client(token: str) -> CopilotClient:
     """Create CopilotClient with connection settings from environment"""
+    prefix = "COPILOTSTUDIOAGENT__"
     settings = McsConnectionSettings(
-        agents_sdk_config.get_section("COPILOTSTUDIOAGENT")
+        Configuration(
+            {
+                key.removeprefix(prefix): value
+                for key, value in environ.items()
+                if key.startswith(prefix)
+            }
+        )
     )
     return CopilotClient(settings, token)
 
