@@ -1,11 +1,34 @@
 # Microsoft 365 Agents SDK for Python - Release Notes v1.11.0
 
+**Release Date:** 2026-12-15
+**Previous Version:** 1.10.0 (Released 2026-11-19)
+
 ## Major Features & Enhancements
 
-- **Inbound Caller Authorization**: Added optional `TokenValidationConfig.allowed_callers` to authorize Entra calling applications using case-insensitive `azp`/`appid` matching after JWT validation. Legacy public/government Bot Framework issuers are exempt from the caller check.
-- **Outbound Host Validator Configuration**: Added `OutboundHostValidator.from_config()` to bind validator settings from dictionaries or `Configuration`. (#655).
+- **Inbound Caller Authorization**: Added optional `TokenValidationConfig.allowed_callers` with case-insensitive matching of verified `azp`/`appid` claims. Empty/default policies remain unrestricted; public/government Bot Framework issuers are exempt (#677).
+- **Outbound Host Validator Configuration**: Added `OutboundHostValidator.from_config()` to bind settings from dictionaries or `Configuration` (#655).
 - **Loopback HTTP Opt-In**: Added the default-off `allow_http_for_loopback` setting (`AllowHttpForLoopback` in configuration) to permit HTTP requests to allowlisted loopback hosts when `allow_private_network_addresses` is also enabled (#655).
-- **Channel Service Host Validation**: Apply configured outbound host policies to proactive conversation creation and continuation, plus connector and user-token HTTP requests, including redirects and resolved addresses.
+- **Channel Service Host Validation**: Apply configured outbound host policies to proactive conversation creation and continuation, plus connector and user-token HTTP requests, including redirects and resolved addresses. Restrictions remain opt-in (#674).
+
+## Breaking Changes
+
+- **Proactive Validation**: Proactive delivery now requires an authenticated identity with an incoming audience (`aud` or `appid`) and complete continuation references. Invalid requests are rejected before creating clients or running callbacks (#674).
+- **Default Allowed Hosts**: Removed `sharepoint.com` and `blob.core.windows.net` from the default outbound allowlist. When validation is enabled, explicitly allow the tenant/account hosts needed for downloads (#679).
+
+## Bug Fixes
+
+- **M365 Attachment Credentials**: Download preauthorized HTTPS `content.downloadUrl` attachments without acquiring or sending bearer tokens. Authenticated `content_url` downloads acquire a token lazily and reuse it within the batch; anonymous and inline attachments no longer require an identity or token provider (#676).
+- **Empty Attachments**: Fixed `M365AttachmentDownloader` raising an error when the activity omits its attachments (#676).
+- **Service URL Binding**: Compare scheme, host, and effective port between the verified JWT `serviceurl` claim and Activity service URL; reject mismatches when outbound validation is enabled (#655).
+- **Outbound Host Validator Configuration**: Configured hosts now enable validation when `Enabled` is omitted, matching direct construction. Explicit `Enabled: false` remains respected (#678).
+- **Agentic Authentication**: Reject anonymous identities before resolving agentic token providers (#678).
+
+## Samples
+
+- **Extended Configuration Templates**: Added `extended_env.TEMPLATE` to the app-style, handling-attachments, and proactive samples, with explicit outbound-validator wiring and caller authorization settings.
+- **Proactive Sample Cleanup**: Removed the duplicate app-style proactive echo agent and unused proactive environment settings; documented the dedicated sample's configuration, stored references, and notification endpoint.
+- **Copilot Studio Bridge**: Fixed custom environment configuration loading, MCS logout, callback typing, and missing-text handling; clarified how the hosted bridge differs from the standalone console client.
+- **Attachment Documentation**: Clarified incoming downloads versus outgoing attachment URLs and the scope of outbound host validation.
 
 ## Configuration
 
@@ -92,23 +115,6 @@ async def messages(request: Request):
     return await start_agent_process(request, agent, adapter)
 ```
 
-## Breaking Changes
-
-- **Proactive Validation**: Proactive delivery now requires an authenticated identity with an incoming audience (`aud` or `appid`) and complete continuation references. Invalid requests are rejected before creating clients or running callbacks.
-
-## Bug Fixes
-
-- **M365 Attachment Credentials**: Download pre-authorized HTTPS `content.downloadUrl` attachments without resolving credentials or sending a bearer token. Authenticated `content_url` downloads acquire a token lazily and reuse it within the batch; anonymous and inline attachments no longer require an identity or token provider.
-- **Empty Attachments**: Fixed `M365AttachmentDownloader` raising an error when the activity omits its attachments.
-- **Outbound Host Validator Configuration**: Configured hosts now enable validation when `Enabled` is omitted, matching direct construction. Explicit `Enabled: false` remains respected.
-- **Agentic Authentication**: Reject anonymous identities before resolving agentic token providers.
-
-## Samples
-
-- **Extended Configuration Templates**: Added `extended_env.TEMPLATE` to the app-style, handling-attachments, and proactive samples, with explicit outbound-validator wiring and caller authorization settings.
-- **Proactive Sample Cleanup**: Removed the duplicate app-style proactive echo agent and unused proactive environment settings; documented the dedicated sample's configuration, stored references, and notification endpoint.
-- **Copilot Studio Bridge**: Fixed custom environment configuration loading, MCS logout, callback typing, and missing-text handling; clarified how the hosted bridge differs from the standalone console client.
-- **Attachment Documentation**: Clarified incoming downloads versus outgoing attachment URLs and the scope of outbound host validation.
 
 ---
 

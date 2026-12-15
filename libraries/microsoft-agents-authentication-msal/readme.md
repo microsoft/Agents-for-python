@@ -16,6 +16,15 @@ This library is part of the **Microsoft 365 Agents SDK for Python** - a comprehe
     <th style="width:60%">Release Notes</th>
   </tr>
   <tr>
+    <td>1.11.0</td>
+    <td>2026-12-15</td>
+    <td>
+      <a href="https://github.com/microsoft/Agents-for-python/blob/main/changelog.md#microsoft-365-agents-sdk-for-python---release-notes-v1110">
+        1.11.0 Release Notes
+      </a>
+    </td>
+  </tr>
+  <tr>
     <td>1.10.0</td>
     <td>2026-11-19</td>
     <td>
