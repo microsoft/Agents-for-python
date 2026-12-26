@@ -35,6 +35,24 @@ def test_turn_state_always_has_temp_scope():
     assert turn_state.get_scope_by_name("temp") is turn_state.temp
 
 
+@pytest.mark.parametrize("method", ["constructor", "add", "with_storage"])
+def test_turn_state_uses_supplied_temp_scope(method):
+    temp = TempState()
+    temp.set_value("topic", "AI Engineering")
+
+    if method == "constructor":
+        turn_state = TurnState(temp)
+    elif method == "add":
+        turn_state = TurnState().add(temp)
+    else:
+        turn_state = TurnState.with_storage(MemoryStorage(), temp)
+
+    assert turn_state.get_value("topic") == "AI Engineering"
+    assert turn_state.get_value("temp.topic") == "AI Engineering"
+    assert turn_state.temp is temp
+    assert turn_state.get_scope_by_name("temp") is temp
+
+
 def test_turn_state_with_storage_adds_default_persistent_scopes():
     storage = MemoryStorage()
 

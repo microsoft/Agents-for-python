@@ -45,10 +45,10 @@ class TurnState:
 
         # Add all provided agent states
         for agent_state in agent_states:
-            self._scopes[agent_state.__class__.__name__] = agent_state
+            self.add(agent_state)
 
         # Ensure TempState is always available
-        if not self._try_get_scope(TempState)[0]:
+        if TempState.SCOPE_NAME not in self._scopes:
             self._scopes[TempState.SCOPE_NAME] = TempState()
 
     @classmethod
@@ -69,11 +69,10 @@ class TurnState:
         # Add default states
         turn_state._scopes[ConversationState.__name__] = ConversationState(storage)
         turn_state._scopes[UserState.__name__] = UserState(storage)
-        turn_state._scopes[TempState.SCOPE_NAME] = TempState()
 
         # Add any additional agent states
         for agent_state in agent_states:
-            turn_state._scopes[agent_state.__class__.__name__] = agent_state
+            turn_state.add(agent_state)
 
         return turn_state
 
@@ -228,7 +227,12 @@ class TurnState:
         if not agent_state:
             raise ValueError("agent_state cannot be None")
 
-        self._scopes[agent_state.__class__.__name__] = agent_state
+        scope_name = (
+            TempState.SCOPE_NAME
+            if isinstance(agent_state, TempState)
+            else agent_state.__class__.__name__
+        )
+        self._scopes[scope_name] = agent_state
         return self
 
     def clear(self, turn_context: TurnContext, scope: str = None) -> None:
