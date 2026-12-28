@@ -32,6 +32,44 @@ def _buildable(channel_id="msteams", conv_id="conv-1"):
 
 
 class TestServiceUrlForChannel:
+    @pytest.mark.parametrize(
+        "channel_id",
+        [
+            None,
+            "",
+            "collector.example/?x=",
+            "collector.example#",
+            "127.0.0.1?",
+            "user@collector.example/",
+            "collector.example\\",
+            "example%2finvalid",
+            "example.invalid",
+            "webchat\n",
+            "web chat",
+            "webchat\u0000",
+            "webchat\u3002",
+            "\u00e9xample",
+            "-webchat",
+            "webchat-",
+            "web_chat",
+            "a" * 64,
+        ],
+    )
+    def test_rejects_invalid_channel_before_synthesizing_url(self, channel_id):
+        with pytest.raises(ValueError):
+            _service_url_for_channel(channel_id)
+
+    @pytest.mark.parametrize(
+        ("channel_id", "expected_url"),
+        [
+            ("Custom-123", "https://Custom-123.botframework.com/"),
+            ("a", "https://a.botframework.com/"),
+            ("a" * 63, "https://" + "a" * 63 + ".botframework.com/"),
+        ],
+    )
+    def test_accepts_single_ascii_dns_label(self, channel_id, expected_url):
+        assert _service_url_for_channel(channel_id) == expected_url
+
     def test_teams_returns_smba_url(self):
         assert (
             _service_url_for_channel("msteams")
@@ -81,6 +119,20 @@ class TestConversationReferenceBuilderCreate:
 
 
 class TestConversationReferenceBuilderCreateForAgent:
+    @pytest.mark.parametrize(
+        "channel_id", ["collector.example/", "collector.example?", "collector.example#"]
+    )
+    def test_rejects_injected_channel_without_explicit_service_url(self, channel_id):
+        with pytest.raises(ValueError):
+            ConversationReferenceBuilder.create_for_agent("app-id", channel_id)
+
+    def test_custom_channel_with_explicit_service_url_is_preserved(self):
+        builder = ConversationReferenceBuilder.create_for_agent(
+            "app-id", "custom_channel", service_url="https://custom.example.invalid/"
+        )
+
+        assert builder._service_url == "https://custom.example.invalid/"
+
     def test_create_for_agent_teams_prefixes_id(self):
         builder = ConversationReferenceBuilder.create_for_agent("app-id", "msteams")
         assert builder._agent_id == "28:app-id"
@@ -175,6 +227,22 @@ class TestConversationReferenceBuilderSetters:
 
 
 class TestConversationReferenceBuilderBuild:
+    @pytest.mark.parametrize(
+        "channel_id", ["collector.example/", "collector.example?", "collector.example#"]
+    )
+    def test_rejects_injected_channel_without_explicit_service_url(self, channel_id):
+        with pytest.raises(ValueError):
+            _buildable(channel_id).build()
+
+    def test_custom_channel_with_explicit_service_url_is_preserved(self):
+        reference = (
+            _buildable("custom_channel")
+            .with_service_url("https://custom.example.invalid/")
+            .build()
+        )
+
+        assert reference.service_url == "https://custom.example.invalid/"
+
     def test_build_sets_channel_id(self):
         ref = _buildable().build()
         assert ref.channel_id == "msteams"
