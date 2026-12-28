@@ -5,6 +5,8 @@ Licensed under the MIT License.
 
 from __future__ import annotations
 
+import re
+
 from microsoft_agents.activity import (
     ChannelAccount,
     Channels,
@@ -22,6 +24,13 @@ def _service_url_for_channel(channel_id: str) -> str:
     :return: The service URL for that channel.
     :rtype: str
     """
+    if not isinstance(channel_id, str) or not re.fullmatch(
+        r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?", channel_id
+    ):
+        raise ValueError(
+            "The channel must be a single ASCII DNS label to derive a service URL."
+        )
+
     if channel_id == Channels.ms_teams or channel_id == "msteams":
         return "https://smba.trafficmanager.net/teams/"
     return f"https://{channel_id}.botframework.com/"
