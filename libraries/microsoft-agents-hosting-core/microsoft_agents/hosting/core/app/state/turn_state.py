@@ -26,6 +26,20 @@ TempStateT = TypeVar("TempStateT", bound=TempState)
 T = TypeVar("T")
 
 
+class _StateLabel:
+    def __init__(self, target: AgentState, /):
+        self._target = target
+
+    @property
+    def name(self) -> str:
+        return self._target.name
+
+
+_StateLike = AgentState | _StateLabel
+
+AgentStateT = TypeVar("AgentStateT", bound=AgentState)
+
+
 class TurnState:
     """
     Default Turn State
@@ -41,18 +55,33 @@ class TurnState:
         Args:
             agent_states: Initial list of AgentState objects to manage.
         """
-        self._scopes: dict[str, AgentState] = {}
+        self._scopes: dict[str, _StateLike] = {}
 
         # Add all provided agent states
         for agent_state in agent_states:
-            self._scopes[agent_state.__class__.__name__] = agent_state
+            self.add(agent_state)
 
         # Ensure TempState is always available
-        if not self._try_get_scope(TempState)[0]:
-            self._scopes[TempState.SCOPE_NAME] = TempState()
+        temp = self._try_get_scope(TempState)
+        if temp is None:
+            temp = TempState()
+            self.add(temp)
+
+        if "TempState" not in self._scopes:
+            self._scopes["TempState"] = _StateLabel(temp)
+
+    def _resolve_state_like(self, state_like: _StateLike) -> AgentState:
+        if isinstance(state_like, _StateLabel):
+            if state_like.name in self._scopes:
+                scope = self._scopes[state_like.name]
+                if isinstance(scope, AgentState):
+                    return scope
+                raise ValueError()
+            return state_like._target
+        return state_like
 
     @classmethod
-    def with_storage(cls, storage: Storage, *agent_states: AgentState) -> "TurnState":
+    def with_storage(cls, storage: Storage, *agent_states: AgentState) -> TurnState:
         """
         Creates TurnState with default ConversationState and UserState.
 
@@ -67,13 +96,13 @@ class TurnState:
         turn_state = cls()
 
         # Add default states
-        turn_state._scopes[ConversationState.__name__] = ConversationState(storage)
-        turn_state._scopes[UserState.__name__] = UserState(storage)
-        turn_state._scopes[TempState.SCOPE_NAME] = TempState()
+        turn_state.add(ConversationState(storage))
+        turn_state.add(UserState(storage))
+        turn_state.add(TempState())
 
         # Add any additional agent states
         for agent_state in agent_states:
-            turn_state._scopes[agent_state.__class__.__name__] = agent_state
+            turn_state._scopes[agent_state.name] = agent_state
 
         return turn_state
 
@@ -175,9 +204,9 @@ class TurnState:
         """
         if scope not in self._scopes:
             raise ValueError(f"Scope '{scope}' not found")
-        return self._scopes[scope]
+        return self._resolve_state_like(self._scopes[scope])
 
-    def get_scope(self, scope_type: Type[T]) -> T:
+    def get_scope(self, scope_type: Type[AgentStateT]) -> AgentStateT:
         """
         Gets a scope by type.
 
@@ -190,12 +219,12 @@ class TurnState:
         Raises:
             ValueError: If the scope doesn't exist.
         """
-        has_scope, scope_obj = self._try_get_scope(scope_type)
-        if has_scope:
-            return scope_obj
+        scope = self._try_get_scope(scope_type)
+        if scope is not None:
+            return scope
         raise ValueError(f"Scope '{scope_type.__name__}' not found")
 
-    def _try_get_scope(self, scope_type: Type[T]) -> tuple[bool, Optional[T]]:
+    def _try_get_scope(self, scope_type: Type[AgentStateT]) -> AgentStateT | None:
         """
         Tries to get a scope by type.
 
@@ -208,9 +237,9 @@ class TurnState:
                 - The scope object if it exists, otherwise None.
         """
         for scope in self._scopes.values():
-            if isinstance(scope, scope_type):
-                return True, scope
-        return False, None
+            if isinstance(scope, AgentState) and isinstance(scope, scope_type):
+                return scope
+        return None
 
     def add(self, agent_state: AgentState) -> "TurnState":
         """
@@ -228,10 +257,14 @@ class TurnState:
         if not agent_state:
             raise ValueError("agent_state cannot be None")
 
-        self._scopes[agent_state.__class__.__name__] = agent_state
+        if isinstance(agent_state, TempState):
+            if "TempState" not in self._scopes:
+                self._scopes["TempState"] = _StateLabel(agent_state)
+
+        self._scopes[agent_state.name] = agent_state
         return self
 
-    def clear(self, turn_context: TurnContext, scope: str = None) -> None:
+    def clear(self, turn_context: TurnContext, scope: str | None = None) -> None:
         """
         Clears a state scope.
 
@@ -243,9 +276,9 @@ class TurnState:
             if hasattr(scope_obj, "clear"):
                 scope_obj.clear(turn_context)
         else:
-            for scope in self._scopes.values():
-                if hasattr(scope, "clear"):
-                    scope.clear(turn_context)
+            for _scope in self._scopes.values():
+                if hasattr(_scope, "clear"):
+                    _scope.clear(turn_context)
 
     async def save(self, turn_context: TurnContext, force: bool = False) -> None:
         """
@@ -258,11 +291,11 @@ class TurnState:
         tasks = [
             bs.save(turn_context, force)
             for bs in self._scopes.values()
-            if hasattr(bs, "save")
+            if isinstance(bs, AgentState) and hasattr(bs, "save")
         ]
         await asyncio.gather(*tasks)
 
-    async def load(self, context: TurnContext, storage: Storage) -> "TurnState":
+    async def load(self, context: TurnContext, storage: Storage) -> TurnState:
         """
         Loads a TurnState instance with the default states.
 
@@ -283,9 +316,11 @@ class TurnState:
         await user.load(context)
         await temp.load(context)
 
-        self._scopes[ConversationState.__name__] = conversation
-        self._scopes[UserState.__name__] = user
-        self._scopes[TempState.SCOPE_NAME] = temp
+        self.add(conversation)
+        self.add(user)
+        self.add(temp)
+
+        return self
 
     @staticmethod
     def _get_scope_and_path(name: str) -> tuple[str, str]:

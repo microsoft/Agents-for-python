@@ -94,6 +94,10 @@ class AgentState:
         self._context_service_key = context_service_key
         self._cached_state: CachedAgentState | None = None
 
+    @property
+    def name(self) -> str:
+        return self.__class__.__name__
+
     def get_cached_state(
         self, turn_context: TurnContext | None = None
     ) -> CachedAgentState:

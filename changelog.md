@@ -1,3 +1,12 @@
+# Microsoft 365 Agents SDK for Python - Release Notes v1.12.0
+
+**Release Date:** Unreleased
+**Previous Version:** 1.11.0 (Released 2026-12-15)
+
+## Bug Fixes
+
+- **Temporary State Registration**: Fixed `TurnState` constructor, `add()`, and `with_storage()` to use supplied `TempState` instances consistently for unqualified, `temp`, and `TempState` scope lookups (#685).
+
 # Microsoft 365 Agents SDK for Python - Release Notes v1.11.0
 
 **Release Date:** 2026-12-15
